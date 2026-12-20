@@ -44,4 +44,14 @@ class RequestIdFilterTest {
             logger.detachAppender(collector);
         }
     }
+
+    @Test
+    void preservesNginxGeneratedHexIdForCrossTierCorrelation() throws Exception {
+        String safe = "0123456789abcdef0123456789abcdef";
+        var request = new MockHttpServletRequest("GET", "/ignored");
+        request.addHeader("X-Request-Id", safe);
+        var response = new MockHttpServletResponse();
+        new RequestIdFilter().doFilter(request, response, (req, res) -> response.setStatus(401));
+        assertEquals(safe, response.getHeader("X-Request-Id"));
+    }
 }

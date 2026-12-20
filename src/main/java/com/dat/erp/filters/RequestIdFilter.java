@@ -31,7 +31,7 @@ public class RequestIdFilter extends OncePerRequestFilter {
 
     static final String SAFE_LOGGER = "ERP_HR_OBSERVABILITY";
     private static final Logger EVENTS = LoggerFactory.getLogger(SAFE_LOGGER);
-    private static final Pattern ID = Pattern.compile("[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}");
+    private static final Pattern ID = Pattern.compile("(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})");
     private static final Pattern ROUTE = Pattern.compile("/[a-zA-Z0-9_/{}/.:-]{0,159}");
     private static final Set<String> METHODS =
             Set.of("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE");
