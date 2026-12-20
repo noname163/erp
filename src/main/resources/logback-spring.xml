@@ -54,6 +54,23 @@
         <appender-ref ref="PAYROLL_FILE"/>
     </logger>
 
+    <springProperty scope="context" name="SAFE_OBSERVABILITY_FILE" source="erp.hr.observability.file" defaultValue="logs/erp-hr-observability.jsonl"/>
+    <appender name="SAFE_OBSERVABILITY_FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+        <file>${SAFE_OBSERVABILITY_FILE}</file>
+        <encoder>
+            <pattern>%msg%n%nopex</pattern>
+        </encoder>
+        <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+            <fileNamePattern>${SAFE_OBSERVABILITY_FILE}.%d{yyyy-MM-dd}.%i.gz</fileNamePattern>
+            <maxFileSize>10MB</maxFileSize>
+            <maxHistory>7</maxHistory>
+            <totalSizeCap>100MB</totalSizeCap>
+        </rollingPolicy>
+    </appender>
+    <logger name="ERP_HR_OBSERVABILITY" level="INFO" additivity="false">
+        <appender-ref ref="SAFE_OBSERVABILITY_FILE"/>
+    </logger>
+
     <root level="INFO">
         <appender-ref ref="CONSOLE"/>
     </root>
