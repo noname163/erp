@@ -35,6 +35,12 @@ public class AuthenticationFilter extends OncePerRequestFilter {
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
         String path = request.getRequestURI();
+        // These requests are authenticated by the isolated service-to-service security chain.
+        String servletPath = path.substring(request.getContextPath().length());
+        if (servletPath.equals(com.dat.erp.storeidentity.StoreCustomerIdentitySecurity.BASE)
+                || servletPath.startsWith(com.dat.erp.storeidentity.StoreCustomerIdentitySecurity.BASE + "/")) {
+            return true;
+        }
         AntPathMatcher matcher = new AntPathMatcher();
         return environmentVariable.getWhitelistAsList().stream()
                 .anyMatch(pattern -> matcher.match(pattern, path));
