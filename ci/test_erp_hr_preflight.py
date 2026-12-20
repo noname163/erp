@@ -1,8 +1,8 @@
 import hashlib,io,json,os,pathlib,runpy,sys,tempfile,unittest,zipfile
 from unittest.mock import patch
 base=pathlib.Path(__file__).resolve().parent
-x=(base/'Jenkinsfile.erp-hr-preflight').read_text()
-code=compile(x[x.index("import hashlib"):x.index("\nPY\n")],str(base/'Jenkinsfile.erp-hr-preflight'),"exec")
+x=(base/'Jenkinsfile.erp-hr-release').read_text()
+code=compile(x[x.index("import hashlib"):x.index("\nPY\n")],str(base/'Jenkinsfile.erp-hr-release'),"exec")
 sha="c"*40
 class Preflight(unittest.TestCase):
   def execute(self, *, kind="be", conclusion="success", head="main", event="push", extra=False, corrupt=False, mismatch=False, expired=False):
