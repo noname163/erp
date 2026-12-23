@@ -23,6 +23,7 @@ import com.dat.erp.repositories.customrepositories.DepartmentRepository;
 import com.dat.erp.repositories.customrepositories.UserProfileRepository;
 import com.dat.erp.services.UserProfileService;
 import com.dat.erp.services.base.AbstractAuditableService;
+import com.dat.erp.storedriver.StoreDriverAuditScope;
 import com.dat.erp.utils.CustomStringUtils;
 import com.dat.erp.utils.PageableUtils;
 
@@ -47,6 +48,17 @@ public class UserProfileServiceImpl extends AbstractAuditableService implements 
     @Transactional
     @Override
     public UserProfile createUserProfile(UserProfileCreateRequest request) {
+        return persistProfile(request, null, false);
+    }
+
+    @Transactional
+    @Override
+    public UserProfile createStoreDriverProfile(UserProfileCreateRequest request, String phone) {
+        StoreDriverAuditScope.requireActive();
+        return persistProfile(request, phone, true);
+    }
+
+    private UserProfile persistProfile(UserProfileCreateRequest request, String phone, boolean driverOnly) {
         if (request == null) {
             throw new IllegalArgumentException("UserProfileCreateRequest cannot be null");
         }
@@ -69,10 +81,19 @@ public class UserProfileServiceImpl extends AbstractAuditableService implements 
         profile.setDepartment(department);
         profile.setHireDate(LocalDate.now());
         profile.setIsActive(true);
+        if (driverOnly) {
+            if (!account.isStoreDriverOnly() || !account.isStoreDriverEnabled()) {
+                throw new IllegalStateException("Driver account scope is invalid");
+            }
+            profile.setCompanyCode(companyCode);
+            profile.setPhoneNumber(phone);
+        }
 
         generateCodeIfMissing(profile, CodePrefixes.USER);
         applyInsertAudit(profile);
-        return userProfileRepository.save(profile);
+        UserProfile saved = userProfileRepository.save(profile);
+        if (driverOnly) account.setUserProfile(saved);
+        return saved;
     }
 
     @Override

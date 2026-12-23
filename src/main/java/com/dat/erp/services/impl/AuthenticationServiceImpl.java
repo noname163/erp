@@ -38,7 +38,8 @@ public class AuthenticationServiceImpl implements AuthenticationService {
         Account account = accountRepository
                 .findByEmailWithRoleAndUserProfile(request.getEmail())
                 .orElseThrow(() -> new UnauthorizedException(Messages.ERROR_INVALID_CREDENTIALS));
-        if (!CryptoUtils.verifyHash(request.getPassword(), account.getPasswordHash())) {
+        if (account.isStoreDriverOnly() || com.dat.erp.storedriver.StoreDriverPassword.isDriverHash(account.getPasswordHash())
+                || !CryptoUtils.verifyHash(request.getPassword(), account.getPasswordHash())) {
             throw new UnauthorizedException(Messages.ERROR_INVALID_CREDENTIALS);
         }
         UserProfile userProfile = account.getUserProfile();

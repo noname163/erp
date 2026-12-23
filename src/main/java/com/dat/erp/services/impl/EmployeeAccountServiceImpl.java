@@ -52,6 +52,8 @@ import com.dat.erp.services.SecurityContextService;
 import com.dat.erp.services.UserProfileService;
 import com.dat.erp.services.base.AbstractAuditableService;
 import com.dat.erp.systemconfigs.CustomUserDetails;
+import com.dat.erp.storedriver.StoreDriverAuditScope;
+import com.dat.erp.storedriver.StoreDriverPassword;
 import com.dat.erp.utils.CryptoUtils;
 
 import jakarta.persistence.criteria.Expression;
@@ -143,17 +145,9 @@ public class EmployeeAccountServiceImpl extends AbstractAuditableService impleme
 
         String rawPassword = passwordGenerator.generate();
 
-        Account account = employeeAccountMapper.toAccount(request);
-        account.setPasswordHash(CryptoUtils.hash(rawPassword));
-        account.setIsActive(true);
-        account.setRole(role);
-        generateCodeIfMissing(account, CodePrefixes.ACCOUNT);
-        applyInsertAudit(account);
-        accountRepository.save(account);
-
-        UserProfileCreateRequest profileCreateRequest = employeeAccountMapper.toUserProfileCreateRequest(request,
-                account.getCode());
-        UserProfile profile = userProfileService.createUserProfile(profileCreateRequest);
+        ProvisionedEmployee provisioned = persistEmployee(request, role, rawPassword, companyCode, false);
+        UserProfile profile = provisioned.profile();
+        Account account = provisioned.account();
 
         sendWelcomeEmailAsync(profile, account, rawPassword);
 
@@ -164,6 +158,50 @@ public class EmployeeAccountServiceImpl extends AbstractAuditableService impleme
 
         return response;
     }
+
+    @Transactional
+    @Override
+    public UserProfile createStoreDriver(CreateEmployeeRequest request, String companyCode, Role role, String password) {
+        StoreDriverAuditScope.requireActive();
+        // The internal caller validates the configured tenant/department and exact
+        // role row; this is a second fixed-role check, not a role-code resolver.
+        if (companyCode == null || companyCode.isBlank() || role == null
+                || !RoleType.ROLE_EMPLOYEE.equals(role.getType())
+                || !Boolean.FALSE.equals(role.getIsDeleted())
+                || !role.getCode().equals(request.getRoleCode())) {
+            throw new IllegalStateException("Driver provision scope is invalid");
+        }
+        UserProfile profile = persistEmployee(request, role, password, companyCode, true).profile();
+        // No welcome email: only the initial password supplied by the authorized
+        // Store actor is used. It is hashed in HR and never returned.
+        userProfileRepository.flush();
+        return profile;
+    }
+
+    private ProvisionedEmployee persistEmployee(CreateEmployeeRequest request, Role role, String password,
+            String companyCode, boolean driverOnly) {
+        Account account = employeeAccountMapper.toAccount(request);
+        account.setPasswordHash(driverOnly
+                ? StoreDriverPassword.hash(password) : CryptoUtils.hash(password));
+        account.setIsActive(true);
+        account.setRole(role);
+        if (driverOnly) {
+            account.setCompanyCode(companyCode);
+            account.setStoreDriverOnly(true);
+            account.setStoreDriverEnabled(true);
+        }
+        generateCodeIfMissing(account, CodePrefixes.ACCOUNT);
+        applyInsertAudit(account);
+        accountRepository.save(account);
+
+        UserProfileCreateRequest profileRequest = employeeAccountMapper.toUserProfileCreateRequest(request, account.getCode());
+        UserProfile profile = driverOnly
+                ? userProfileService.createStoreDriverProfile(profileRequest, request.getPhone())
+                : userProfileService.createUserProfile(profileRequest);
+        return new ProvisionedEmployee(account, profile);
+    }
+
+    private record ProvisionedEmployee(Account account, UserProfile profile) {}
 
     @Transactional(readOnly = true)
     @Override

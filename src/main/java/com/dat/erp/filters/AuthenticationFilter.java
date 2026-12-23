@@ -38,7 +38,9 @@ public class AuthenticationFilter extends OncePerRequestFilter {
         // These requests are authenticated by the isolated service-to-service security chain.
         String servletPath = path.substring(request.getContextPath().length());
         if (servletPath.equals(com.dat.erp.storeidentity.StoreCustomerIdentitySecurity.BASE)
-                || servletPath.startsWith(com.dat.erp.storeidentity.StoreCustomerIdentitySecurity.BASE + "/")) {
+                || servletPath.startsWith(com.dat.erp.storeidentity.StoreCustomerIdentitySecurity.BASE + "/")
+                || servletPath.equals(com.dat.erp.storedriver.StoreDriverSecurity.BASE)
+                || servletPath.startsWith(com.dat.erp.storedriver.StoreDriverSecurity.BASE + "/")) {
             return true;
         }
         AntPathMatcher matcher = new AntPathMatcher();
@@ -63,7 +65,13 @@ public class AuthenticationFilter extends OncePerRequestFilter {
             String accountCode = jwtUtils.extractAccountCode(token);
             if (accountCode != null && SecurityContextHolder.getContext().getAuthentication() == null) {
                 if (jwtUtils.validateToken(token, accountCode)) {
-                    securityContextService.setCurrentUser(accountCode);
+                    try {
+                        securityContextService.setCurrentUser(accountCode);
+                    } catch (com.dat.erp.exceptions.UnauthorizedException ex) {
+                        SecurityContextHolder.clearContext();
+                        response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+                        return;
+                    }
                     log.debug("Authenticated account {}", accountCode);
                 }
             }

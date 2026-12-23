@@ -1,0 +1,157 @@
+package com.dat.erp.storedriver;
+
+import java.util.List;
+import java.util.UUID;
+import java.util.regex.Pattern;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
+
+import com.dat.erp.constants.CommonStatus;
+import com.dat.erp.constants.RoleType;
+import com.dat.erp.dto.request.CreateEmployeeRequest;
+import com.dat.erp.entities.Account;
+import com.dat.erp.entities.Company;
+import com.dat.erp.entities.Department;
+import com.dat.erp.entities.Role;
+import com.dat.erp.entities.UserProfile;
+import com.dat.erp.repositories.customrepositories.AccountRepository;
+import com.dat.erp.repositories.customrepositories.CompanyRepository;
+import com.dat.erp.repositories.customrepositories.DepartmentRepository;
+import com.dat.erp.repositories.customrepositories.RoleRepository;
+import com.dat.erp.services.EmployeeAccountService;
+
+@Component
+@ConditionalOnProperty(name = "app.store-driver.enabled", havingValue = "true")
+public class StoreDriverService {
+    private static final Pattern CODE = Pattern.compile("[A-Za-z0-9_-]{1,100}");
+    private final AccountRepository accounts;
+    private final CompanyRepository companies;
+    private final DepartmentRepository departments;
+    private final RoleRepository roles;
+    private final EmployeeAccountService employees;
+    private final String companyCode;
+    private final String departmentCode;
+    private final String employeeRoleCode;
+    private final BCryptPasswordEncoder encoder = new BCryptPasswordEncoder(12);
+    private final String dummyHash = encoder.encode(UUID.randomUUID().toString());
+
+    public StoreDriverService(AccountRepository accounts, CompanyRepository companies, DepartmentRepository departments,
+            RoleRepository roles, EmployeeAccountService employees,
+            @Value("${ERP_HR_STORE_DRIVER_COMPANY:}") String companyCode,
+            @Value("${ERP_HR_STORE_DRIVER_DEPARTMENT:}") String departmentCode,
+            @Value("${ERP_HR_STORE_DRIVER_ROLE:}") String employeeRoleCode) {
+        if (!CODE.matcher(companyCode).matches() || !CODE.matcher(departmentCode).matches()
+                || !CODE.matcher(employeeRoleCode).matches() || departmentCode.length() > 50) {
+            throw new IllegalStateException("Store driver tenant, department and employee role must be configured");
+        }
+        this.accounts = accounts;
+        this.companies = companies;
+        this.departments = departments;
+        this.roles = roles;
+        this.employees = employees;
+        this.companyCode = companyCode;
+        this.departmentCode = departmentCode;
+        this.employeeRoleCode = employeeRoleCode;
+    }
+
+    @Transactional
+    public Identity create(String email, String firstName, String lastName, String phone, String password) {
+        StoreDriverAuditScope.requireActive();
+        // Serialize requests for the configured tenant so simultaneous create retries
+        // cannot both allocate employee records. Unique account.email is a second guard.
+        requireCompany(companies.lockStoreDriverTenant(companyCode).orElse(null));
+        Role role = roles.lockStoreDriverRole(employeeRoleCode).orElse(null);
+        if (!allowedEmployeeRole(role)) throw new Unavailable();
+        Department department = departments.lockStoreDriverDepartment(departmentCode, companyCode).orElse(null);
+        if (department == null || !Boolean.FALSE.equals(department.getIsDeleted())
+                || department.getStatus() != CommonStatus.ACTIVATE) {
+            throw new Unavailable();
+        }
+        if (!accounts.findDriverCandidatesByEmail(email).isEmpty()) throw new Conflict();
+        CreateEmployeeRequest request = new CreateEmployeeRequest();
+        request.setEmail(email);
+        request.setFirstName(firstName);
+        request.setLastName(lastName);
+        request.setPhone(phone);
+        request.setDepartmentCode(departmentCode);
+        request.setRoleCode(employeeRoleCode);
+        UserProfile profile = employees.createStoreDriver(request, companyCode, role, password);
+        Account account = profile.getAccount();
+        Identity identity = toDriverIdentity(account);
+        if (identity == null || !account.isStoreDriverOnly()) throw new Unavailable();
+        return identity;
+    }
+
+    @Transactional(readOnly = true)
+    public Identity authenticate(String email, String password) {
+        StoreDriverAuditScope.requireActive();
+        verifyScope();
+        List<Account> candidates = accounts.findDriverCandidatesByEmail(email);
+        Account account = candidates.size() == 1 ? candidates.get(0) : null;
+        String storedHash = StoreDriverPassword.forDriverAuthentication(account);
+        boolean passwordMatches = encoder.matches(password, storedHash == null ? dummyHash : storedHash);
+        Identity identity = toDriverIdentity(account);
+        return storedHash != null && passwordMatches ? identity : null;
+    }
+
+    @Transactional(readOnly = true)
+    public Identity validate(String company, Long employee, Long subject) {
+        StoreDriverAuditScope.requireActive();
+        verifyScope();
+        if (!companyCode.equals(company)) return null;
+        Identity identity = toDriverIdentity(accounts.findDriverCandidateById(subject).orElse(null));
+        return identity != null && identity.employee().equals(employee.toString()) ? identity : null;
+    }
+
+    private void verifyScope() {
+        requireCompany(companies.findByCode(companyCode).orElse(null));
+        configuredEmployeeRole();
+    }
+
+    private void requireCompany(Company company) {
+        if (company == null || !Boolean.FALSE.equals(company.getIsDeleted())) throw new Unavailable();
+    }
+
+    private Role configuredEmployeeRole() {
+        Role role = roles.findByCode(employeeRoleCode).orElse(null);
+        if (!allowedEmployeeRole(role)) throw new Unavailable();
+        return role;
+    }
+
+    private boolean allowedEmployeeRole(Role role) {
+        return role != null && employeeRoleCode.equals(role.getCode())
+                && RoleType.ROLE_EMPLOYEE.equals(role.getType())
+                && Boolean.FALSE.equals(role.getIsDeleted())
+                && (Boolean.TRUE.equals(role.getIsPublic()) || companyCode.equals(role.getCompanyCode()));
+    }
+
+    private Identity toDriverIdentity(Account account) {
+        if (account == null || StoreDriverPassword.forDriverAuthentication(account) == null
+                || !account.isStoreDriverEnabled() || account.getId() == null
+                || account.getId() <= 0 || !companyCode.equals(account.getCompanyCode())
+                || !Boolean.TRUE.equals(account.getIsActive()) || !Boolean.FALSE.equals(account.getIsDeleted())
+                || !allowedEmployeeRole(account.getRole())) return null;
+        UserProfile profile = account.getUserProfile();
+        // A freshly provisioned JPA account may not yet have its inverse link set;
+        // the shared provisioning path explicitly sets it before returning.
+        if (profile == null || profile.getId() == null || profile.getId() <= 0
+                || !companyCode.equals(profile.getCompanyCode()) || profile.getAccount() == null
+                || !account.getId().equals(profile.getAccount().getId())
+                || !Boolean.TRUE.equals(profile.getIsActive()) || !Boolean.FALSE.equals(profile.getIsDeleted())
+                || (profile.getDepartment() != null
+                    && !companyCode.equals(profile.getDepartment().getCompanyCode()))) return null;
+        return new Identity("ERP_HR", companyCode, profile.getId().toString(), account.getId().toString(), "DRIVER");
+    }
+
+    public record Identity(String source, String company, String employee, String subject, String role) {}
+    static final class Conflict extends RuntimeException {
+        Conflict() { super("Driver account conflict"); }
+    }
+    static final class Unavailable extends RuntimeException {
+        Unavailable() { super("Driver identity unavailable"); }
+    }
+}

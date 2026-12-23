@@ -28,6 +28,9 @@ public class SecurityContextServiceImpl implements SecurityContextService {
         Account account = accountRepository.findByCodeWithRoleAndUserProfileAndDepartment(accountCode)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         String.format(Messages.ERROR_ACCOUNT_NOT_FOUND_WITH_CODE, accountCode)));
+        if (storeDriverOnly(account)) {
+            throw new UnauthorizedException("User is not authenticated");
+        }
         UserProfile profile = account.getUserProfile();
         CustomUserDetails customUserDetails = new CustomUserDetails(account, profile);
         UsernamePasswordAuthenticationToken authentication = new UsernamePasswordAuthenticationToken(
@@ -39,9 +42,15 @@ public class SecurityContextServiceImpl implements SecurityContextService {
     @Override
     public CustomUserDetails getCurrentUser() {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
-        if (authentication != null && authentication.getPrincipal() instanceof CustomUserDetails principal) {
+        if (authentication != null && authentication.getPrincipal() instanceof CustomUserDetails principal
+                && !storeDriverOnly(principal.getAccount())) {
             return principal;
         }
         throw new UnauthorizedException("User is not authenticated");
+    }
+
+    private static boolean storeDriverOnly(Account account) {
+        return account == null || account.isStoreDriverOnly()
+                || com.dat.erp.storedriver.StoreDriverPassword.isDriverHash(account.getPasswordHash());
     }
 }
