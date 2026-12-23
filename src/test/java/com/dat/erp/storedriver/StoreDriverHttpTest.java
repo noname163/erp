@@ -4,6 +4,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.verifyNoInteractions;
 
+import java.io.ByteArrayInputStream;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -19,6 +25,7 @@ import org.junit.jupiter.api.TestInstance;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
+import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -61,6 +68,7 @@ class StoreDriverHttpTest {
     private static final String EMPLOYEE_ROLE = "ROLE-DRIVER-EMPLOYEE-TEST";
     private static final String OTHER_COMPANY = "CMP-OTHER-TEST";
 
+    @LocalServerPort int port;
     @Autowired TestRestTemplate http;
     @Autowired CompanyRepository companies;
     @Autowired RoleRepository roles;
@@ -81,7 +89,7 @@ class StoreDriverHttpTest {
         registry.add("ERP_HR_STORE_DRIVER_ROLE", () -> EMPLOYEE_ROLE);
         registry.add("app.store-customer-identity.enabled", () -> "true");
         registry.add("ERP_HR_STORE_SHARED_TOKEN", () -> CUSTOMER_TOKEN);
-        registry.add("spring.datasource.url", () -> "jdbc:h2:mem:store-driver-http;MODE=PostgreSQL;DB_CLOSE_DELAY=-1");
+        registry.add("spring.datasource.url", () -> "jdbc:h2:mem:store-driver-http;DB_CLOSE_DELAY=-1");
         registry.add("spring.jpa.show-sql", () -> "false");
     }
 
@@ -116,6 +124,29 @@ class StoreDriverHttpTest {
                 new HttpEntity<>(Map.of(), headers(DRIVER_TOKEN)), String.class);
         assertEquals(HttpStatus.UNAUTHORIZED, customerBridge.getStatusCode());
         assertEquals(before, accounts.count());
+    }
+
+    @Test
+    void limitsActualChunkedBodyAndRejectsQueryParameters() throws Exception {
+        long before = accounts.count();
+        HttpClient client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
+        String tooLarge = "{\"email\":\"" + "a".repeat(5000) + "\"}";
+        HttpRequest large = chunked("/create", tooLarge);
+        assertEquals(-1, large.bodyPublisher().orElseThrow().contentLength());
+        assertEquals(413, client.send(large, HttpResponse.BodyHandlers.discarding()).statusCode());
+        HttpRequest small = chunked("/authenticate", json.writeValueAsString(login("unknown@example.test", PASSWORD)));
+        assertEquals(401, client.send(small, HttpResponse.BodyHandlers.discarding()).statusCode());
+        assertEquals(HttpStatus.NOT_FOUND, post("/create?role=ADMIN", creation("query@example.test"), DRIVER_TOKEN).getStatusCode());
+        assertEquals(before, accounts.count());
+    }
+
+    private HttpRequest chunked(String suffix, String value) {
+        return HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + BASE + suffix))
+                .header("Authorization", "Bearer " + DRIVER_TOKEN)
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofInputStream(
+                        () -> new ByteArrayInputStream(value.getBytes(StandardCharsets.UTF_8))))
+                .build();
     }
 
     @Test

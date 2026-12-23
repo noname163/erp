@@ -55,6 +55,9 @@ Reset/change password screen for driver-only users is not included in phase 1.
 
 POST JSON to `/internal/v1/store-drivers/create`, `/authenticate`, `/validate`
 with Authorization: Bearer configured driver service token. No cache/cookies/JWT.
+The HR private filter rejects query parameters and caps actual JSON at 4096
+bytes even on chunked requests (413). It validates peer and credential before
+reading the body.
 - create: {email,firstName,lastName,phone,password}; optional gender
   MALE/FEMALE/OTHER accepted for compatibility only (not persisted; legacy DTO
   gender was unused). Normalizes email lowercase, phone stored on HR profile.

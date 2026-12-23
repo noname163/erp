@@ -82,7 +82,9 @@ public class StoreDriverController {
         if (email == null || password == null) return invalid();
         return StoreDriverAuditScope.call(() -> {
             try {
-                return identityResponse(service.authenticate(email, password));
+                var identity = service.authenticate(email, password);
+                log.info("STORE_DRIVER action=authenticate outcome={}", identity == null ? "DENIED" : "SUCCESS");
+                return identityResponse(identity);
             } catch (RuntimeException ex) {
                 log.warn("STORE_DRIVER action=authenticate outcome=UNAVAILABLE");
                 return error(HttpStatus.SERVICE_UNAVAILABLE, "IDENTITY_UNAVAILABLE");
@@ -99,7 +101,10 @@ public class StoreDriverController {
         if (company == null || !CODE.matcher(company).matches() || employee == null || subject == null) return invalid();
         return StoreDriverAuditScope.call(() -> {
             try {
-                return identityResponse(service.validate(company, employee, subject));
+                var identity = service.validate(company, employee, subject);
+                if (identity == null) log.info("STORE_DRIVER action=validate outcome=DENIED");
+                else log.debug("STORE_DRIVER action=validate outcome=SUCCESS");
+                return identityResponse(identity);
             } catch (RuntimeException ex) {
                 log.warn("STORE_DRIVER action=validate outcome=UNAVAILABLE");
                 return error(HttpStatus.SERVICE_UNAVAILABLE, "IDENTITY_UNAVAILABLE");

@@ -1,6 +1,9 @@
 package com.dat.erp.storedriver;
 
+import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Enumeration;
@@ -19,13 +22,17 @@ import org.springframework.security.web.servlet.util.matcher.PathPatternRequestM
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import jakarta.servlet.FilterChain;
+import jakarta.servlet.ReadListener;
+import jakarta.servlet.ServletInputStream;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletRequestWrapper;
 import jakarta.servlet.http.HttpServletResponse;
 
 @Configuration(proxyBeanMethods = false)
 public class StoreDriverSecurity {
     public static final String BASE = "/internal/v1/store-drivers";
+    private static final int MAX_BODY_BYTES = 4096;
     private static final Pattern SECRET = Pattern.compile("[A-Za-z0-9_-]{32,256}");
     private static final Set<String> PATHS = Set.of(BASE + "/create", BASE + "/authenticate", BASE + "/validate");
     private static final Set<String> LOOPBACK = Set.of("127.0.0.1", "::1", "0:0:0:0:0:0:0:1", "::ffff:127.0.0.1", "0:0:0:0:0:ffff:127.0.0.1");
@@ -65,7 +72,7 @@ public class StoreDriverSecurity {
             // No forwarding headers are accepted as a substitute for the direct peer.
             // The reverse proxy must independently exclude all /internal/ routes.
             if (!enabled || !"POST".equals(request.getMethod()) || !PATHS.contains(path)
-                    || !LOOPBACK.contains(request.getRemoteAddr())) {
+                    || request.getQueryString() != null || !LOOPBACK.contains(request.getRemoteAddr())) {
                 response.setStatus(HttpServletResponse.SC_NOT_FOUND);
                 return;
             }
@@ -76,11 +83,52 @@ public class StoreDriverSecurity {
                 response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
                 return;
             }
-            if (request.getContentLengthLong() > 4096) {
+            if (request.getContentLengthLong() > MAX_BODY_BYTES) {
                 response.setStatus(HttpServletResponse.SC_REQUEST_ENTITY_TOO_LARGE);
                 return;
             }
-            chain.doFilter(request, response);
+            // Read at most one extra byte even for unsigned-length or chunked
+            // bodies, after peer and credential validation. No body is logged.
+            byte[] body = request.getInputStream().readNBytes(MAX_BODY_BYTES + 1);
+            if (body.length > MAX_BODY_BYTES) {
+                response.setStatus(HttpServletResponse.SC_REQUEST_ENTITY_TOO_LARGE);
+                return;
+            }
+            chain.doFilter(new BoundedBody(request, body), response);
+        }
+    }
+
+    /** Synchronous, small JSON requests only; no unbounded buffering. */
+    private static final class BoundedBody extends HttpServletRequestWrapper {
+        private final byte[] body;
+
+        private BoundedBody(HttpServletRequest request, byte[] body) {
+            super(request);
+            this.body = body;
+        }
+
+        @Override public int getContentLength() { return body.length; }
+        @Override public long getContentLengthLong() { return body.length; }
+
+        @Override
+        public ServletInputStream getInputStream() {
+            var in = new ByteArrayInputStream(body);
+            return new ServletInputStream() {
+                @Override public boolean isFinished() { return in.available() == 0; }
+                @Override public boolean isReady() { return true; }
+                @Override public void setReadListener(ReadListener listener) {
+                    throw new IllegalStateException("Asynchronous body reading is not supported");
+                }
+                @Override public int read() { return in.read(); }
+                @Override public int read(byte[] bytes, int off, int len) {
+                    return in.read(bytes, off, len);
+                }
+            };
+        }
+
+        @Override
+        public BufferedReader getReader() {
+            return new BufferedReader(new InputStreamReader(getInputStream(), StandardCharsets.UTF_8));
         }
     }
 }
