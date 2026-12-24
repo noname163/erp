@@ -167,6 +167,12 @@ class StoreDriverHttpTest {
         assertEquals(identity, resolved.path("identity"));
         assertEquals("Tai Xe Nguyen", resolved.path("displayName").asText());
         assertEquals(2, resolved.size());
+        var byEmail = post("/resolve", Map.of("email","NEW-DRIVER@EXAMPLE.TEST"), DRIVER_TOKEN);
+        assertEquals(HttpStatus.OK, byEmail.getStatusCode());
+        assertEquals(resolved, json.readTree(byEmail.getBody()));
+        assertThat(byEmail.getBody()).doesNotContain(mail, PASSWORD, "passwordHash", "token");
+        assertEquals(HttpStatus.BAD_REQUEST, post("/resolve",Map.of("email",mail,"profileId",Long.toString(profileId)),DRIVER_TOKEN).getStatusCode());
+        assertEquals(HttpStatus.NOT_FOUND, post("/resolve",Map.of("email","unknown-driver@example.test"),DRIVER_TOKEN).getStatusCode());
         assertEquals(HttpStatus.NOT_FOUND, post("/resolve", Map.of("profileId","999999999"), DRIVER_TOKEN).getStatusCode());
         assertEquals(HttpStatus.UNAUTHORIZED, post("/resolve", Map.of("profileId",Long.toString(profileId)), CUSTOMER_TOKEN).getStatusCode());
         Account account = accounts.findById(accountId).orElseThrow();
