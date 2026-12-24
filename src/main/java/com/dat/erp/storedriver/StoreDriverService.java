@@ -107,12 +107,22 @@ public class StoreDriverService {
         return identity != null && identity.employee().equals(employee.toString()) ? identity : null;
     }
 
+    public record Candidate(Identity identity, String displayName) {}
+
     @Transactional(readOnly = true)
-    public Identity resolveAssignment(Long profileId) {
+    public Candidate resolveAssignment(Long profileId) {
         StoreDriverAuditScope.requireActive();
         verifyScope();
         var matches = accounts.assignmentCandidates(companyCode, departmentCode, profileId);
-        return matches.size() == 1 ? toDriverIdentity(matches.get(0)) : null;
+        if (matches.size() != 1) return null;
+        var account = matches.get(0);
+        var identity = toDriverIdentity(account);
+        if (identity == null) return null;
+        var profile = account.getUserProfile();
+        String name = java.util.stream.Stream.of(profile.getLastName(), profile.getFirstName())
+                .filter(java.util.Objects::nonNull).map(String::strip).filter(s -> !s.isEmpty())
+                .collect(java.util.stream.Collectors.joining(" "));
+        return name.isEmpty() ? null : new Candidate(identity, name);
     }
 
     private void verifyScope() {

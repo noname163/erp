@@ -161,7 +161,12 @@ class StoreDriverHttpTest {
 
         long accountId = Long.parseLong(identity.get("subject").asText());
         long profileId = Long.parseLong(identity.get("employee").asText());
-        assertEquals(identity, success(post("/resolve", Map.of("profileId", Long.toString(profileId)), DRIVER_TOKEN)));
+        var candidate = post("/resolve", Map.of("profileId", Long.toString(profileId)), DRIVER_TOKEN);
+        assertEquals(HttpStatus.OK, candidate.getStatusCode());
+        var resolved = json.readTree(candidate.getBody());
+        assertEquals(identity, resolved.path("identity"));
+        assertEquals("Tai Xe Nguyen", resolved.path("displayName").asText());
+        assertEquals(2, resolved.size());
         assertEquals(HttpStatus.NOT_FOUND, post("/resolve", Map.of("profileId","999999999"), DRIVER_TOKEN).getStatusCode());
         assertEquals(HttpStatus.UNAUTHORIZED, post("/resolve", Map.of("profileId",Long.toString(profileId)), CUSTOMER_TOKEN).getStatusCode());
         Account account = accounts.findById(accountId).orElseThrow();
