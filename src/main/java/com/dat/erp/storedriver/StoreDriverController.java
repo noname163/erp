@@ -92,6 +92,21 @@ public class StoreDriverController {
         });
     }
 
+    @PostMapping("/resolve")
+    ResponseEntity<?> resolve(@RequestBody JsonNode body) {
+        if (!allowedFields(body, Set.of("profileId"))) return invalid();
+        Long number = positiveId(text(body, "profileId"));
+        if (number == null) return invalid();
+        return StoreDriverAuditScope.call(() -> {
+            try {
+                var identity = service.resolveAssignment(number);
+                return identity == null ? error(HttpStatus.NOT_FOUND, "DRIVER_NOT_AVAILABLE") : ResponseEntity.ok(identity);
+            } catch (RuntimeException unavailable) {
+                return error(HttpStatus.SERVICE_UNAVAILABLE, "IDENTITY_UNAVAILABLE");
+            }
+        });
+    }
+
     @PostMapping("/validate")
     ResponseEntity<?> validate(@RequestBody JsonNode body) {
         if (!allowedFields(body, VALIDATE_FIELDS)) return invalid();

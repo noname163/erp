@@ -107,6 +107,14 @@ public class StoreDriverService {
         return identity != null && identity.employee().equals(employee.toString()) ? identity : null;
     }
 
+    @Transactional(readOnly = true)
+    public Identity resolveAssignment(Long profileId) {
+        StoreDriverAuditScope.requireActive();
+        verifyScope();
+        var matches = accounts.assignmentCandidates(companyCode, departmentCode, profileId);
+        return matches.size() == 1 ? toDriverIdentity(matches.get(0)) : null;
+    }
+
     private void verifyScope() {
         requireCompany(companies.findByCode(companyCode).orElse(null));
         configuredEmployeeRole();
