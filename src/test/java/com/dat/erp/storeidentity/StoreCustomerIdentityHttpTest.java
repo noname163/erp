@@ -55,6 +55,16 @@ class StoreCustomerIdentityHttpTest {
     }
 
     @Test
+    void disabledStoreDriverBridgeCannotBeReachedWithCustomerCredential() {
+        var headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        headers.setBearerAuth(SERVICE_TOKEN);
+        var response = http.postForEntity("/internal/v1/store-drivers/create",
+                new HttpEntity<>(Map.of(), headers), String.class);
+        assertEquals(HttpStatus.NOT_FOUND, response.getStatusCode());
+    }
+
+    @Test
     void requiresServiceAuthAndRejectsOtherMethods() {
         Map<String, String> body = credentials(UUID.randomUUID(), "public@example.test", PASSWORD);
         assertEquals(HttpStatus.UNAUTHORIZED, post("/register", body, null).getStatusCode());

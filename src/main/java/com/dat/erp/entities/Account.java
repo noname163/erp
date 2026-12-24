@@ -2,6 +2,8 @@ package com.dat.erp.entities;
 
 import java.time.LocalDateTime;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.FetchType;
@@ -23,7 +25,7 @@ import lombok.ToString;
 @AllArgsConstructor
 @Builder
 @EqualsAndHashCode(onlyExplicitlyIncluded = true, callSuper = true)
-@ToString(exclude = "userProfile")
+@ToString(exclude = {"userProfile", "email", "passwordHash"})
 @Entity
 @Table(name = "account")
 public class Account extends BaseAuditableEntity {
@@ -35,6 +37,15 @@ public class Account extends BaseAuditableEntity {
 
     @Column(name = "is_active")
     private Boolean isActive;
+
+    // The durable isolation marker is never unset by eligibility revocation.
+    @JsonIgnore
+    @Column(name = "store_driver_only", nullable = false, columnDefinition = "boolean default false")
+    private boolean storeDriverOnly;
+
+    @JsonIgnore
+    @Column(name = "store_driver_enabled", nullable = false, columnDefinition = "boolean default false")
+    private boolean storeDriverEnabled;
 
     @Column(name = "last_login")
     private LocalDateTime lastLogin;

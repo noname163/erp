@@ -10,6 +10,8 @@ import com.dat.erp.entities.UserProfile;
 public interface UserProfileService {
     UserProfile createUserProfile(UserProfileCreateRequest request);
 
+    UserProfile createStoreDriverProfile(UserProfileCreateRequest request, String phone);
+
     PagedResponse<SelectionOptionResponse> getUserProfileOptionsByFirstName(String firstName, Integer page, Integer size,
             String sortBy, String sortDir);
 

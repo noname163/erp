@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <configuration>
+    <turboFilter class="com.dat.erp.storedriver.StoreDriverPrivateLogFilter"/>
     <include resource="org/springframework/boot/logging/logback/defaults.xml"/>
 
     <springProperty scope="context" name="PAYROLL_LOG_FILE" source="payroll.logging.file" defaultValue="logs/payroll-run.log"/>

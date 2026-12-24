@@ -32,7 +32,7 @@ public class ServiceLoggingAspect {
                     methodName,
                     System.currentTimeMillis() - startedAt,
                     ex.getClass().getSimpleName(),
-                    ex.getMessage());
+                    com.dat.erp.storedriver.StoreDriverAuditScope.isActive() ? "[redacted]" : ex.getMessage());
             throw ex;
         }
     }

@@ -18,6 +18,9 @@ public class JpaAuditingConfig {
     @Bean
     public AuditorAware<String> auditorProvider(SecurityContextService securityContextService) {
         return () -> {
+            if (com.dat.erp.storedriver.StoreDriverAuditScope.isActive()) {
+                return Optional.of("STORE_DRIVER_SERVICE");
+            }
             try {
                 return Optional.ofNullable(securityContextService.getCurrentUser())
                         .map(user -> user.getCode())

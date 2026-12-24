@@ -15,6 +15,24 @@ import com.dat.erp.entities.Account;
 public interface AccountRepository extends JpaRepository<Account, Long> {
     Optional<Account> findByEmail(String email);
 
+    @Query("""
+            select a from Account a
+            left join fetch a.role
+            left join fetch a.userProfile p
+            left join fetch p.department
+            where lower(a.email) = :canonicalEmail
+            """)
+    List<Account> findDriverCandidatesByEmail(@Param("canonicalEmail") String canonicalEmail);
+
+    @Query("""
+            select a from Account a
+            left join fetch a.role
+            left join fetch a.userProfile p
+            left join fetch p.department
+            where a.id = :accountId
+            """)
+    Optional<Account> findDriverCandidateById(@Param("accountId") Long accountId);
+
     Optional<Account> findByCode(String code);
 
     List<Account> findAllByCodeIn(Collection<String> codes);

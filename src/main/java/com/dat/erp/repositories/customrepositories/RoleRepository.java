@@ -4,6 +4,8 @@ import java.util.List;
 import java.util.Optional;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -13,6 +15,10 @@ import com.dat.erp.entities.Role;
 @Repository
 public interface RoleRepository extends JpaRepository<Role, Long> {
     public Optional<Role> findByCode(String code);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select r from Role r where r.code = :code")
+    Optional<Role> lockStoreDriverRole(@Param("code") String code);
 
     public Optional<Role> findByName(String name);
 

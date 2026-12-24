@@ -21,6 +21,8 @@ public interface EmployeeAccountMapper {
     @Mapping(target = "isDeleted", ignore = true)
     @Mapping(target = "passwordHash", ignore = true)
     @Mapping(target = "isActive", ignore = true)
+    @Mapping(target = "storeDriverOnly", ignore = true)
+    @Mapping(target = "storeDriverEnabled", ignore = true)
     @Mapping(target = "lastLogin", ignore = true)
     @Mapping(target = "numberToken", ignore = true)
     @Mapping(target = "role", ignore = true)
