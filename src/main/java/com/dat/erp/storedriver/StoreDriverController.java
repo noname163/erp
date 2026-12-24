@@ -92,6 +92,22 @@ public class StoreDriverController {
         });
     }
 
+    @PostMapping("/resolve")
+    ResponseEntity<?> resolve(@RequestBody JsonNode body) {
+        if (!allowedFields(body, Set.of("profileId", "email")) || body.size() != 1) return invalid();
+        Long number = positiveId(text(body, "profileId"));
+        String email = body.has("email") ? canonicalEmail(body) : null;
+        if (number == null && email == null) return invalid();
+        return StoreDriverAuditScope.call(() -> {
+            try {
+                var identity = number != null ? service.resolveAssignment(number) : service.resolveAssignmentByEmail(email);
+                return identity == null ? error(HttpStatus.NOT_FOUND, "DRIVER_NOT_AVAILABLE") : ResponseEntity.ok(identity);
+            } catch (RuntimeException unavailable) {
+                return error(HttpStatus.SERVICE_UNAVAILABLE, "IDENTITY_UNAVAILABLE");
+            }
+        });
+    }
+
     @PostMapping("/validate")
     ResponseEntity<?> validate(@RequestBody JsonNode body) {
         if (!allowedFields(body, VALIDATE_FIELDS)) return invalid();

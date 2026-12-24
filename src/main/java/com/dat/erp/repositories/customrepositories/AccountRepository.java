@@ -33,6 +33,14 @@ public interface AccountRepository extends JpaRepository<Account, Long> {
             """)
     Optional<Account> findDriverCandidateById(@Param("accountId") Long accountId);
 
+    @Query("""
+            select a from Account a join fetch a.role join fetch a.userProfile p join fetch p.department d
+            where a.companyCode=:company and p.id=:profileId and d.code=:department
+            and d.isDeleted=false and d.status=com.dat.erp.constants.CommonStatus.ACTIVATE
+            """)
+    List<Account> assignmentCandidates(@Param("company") String company, @Param("department") String department,
+                                       @Param("profileId") Long profileId);
+
     Optional<Account> findByCode(String code);
 
     List<Account> findAllByCodeIn(Collection<String> codes);
