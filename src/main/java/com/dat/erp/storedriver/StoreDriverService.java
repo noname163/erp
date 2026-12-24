@@ -125,6 +125,19 @@ public class StoreDriverService {
         return name.isEmpty() ? null : new Candidate(identity, name);
     }
 
+    @Transactional(readOnly = true)
+    public Candidate resolveAssignmentByEmail(String canonicalEmail) {
+        StoreDriverAuditScope.requireActive();
+        verifyScope();
+        var matches = accounts.findDriverCandidatesByEmail(canonicalEmail);
+        if (matches.size() != 1) return null;
+        var identity = toDriverIdentity(matches.get(0));
+        if (identity == null) return null;
+        // Reuse the same exact department/tenant check as immutable profile resolution.
+        var candidate = resolveAssignment(Long.valueOf(identity.employee()));
+        return candidate != null && candidate.identity().equals(identity) ? candidate : null;
+    }
+
     private void verifyScope() {
         requireCompany(companies.findByCode(companyCode).orElse(null));
         configuredEmployeeRole();
