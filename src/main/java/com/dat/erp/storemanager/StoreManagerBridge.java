@@ -10,6 +10,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 import com.dat.erp.entities.Account;
+import com.dat.erp.repositories.customrepositories.CompanyRepository;
 import com.dat.erp.repositories.customrepositories.AccountRepository;
 import com.dat.erp.utils.CryptoUtils;
 
@@ -17,15 +18,16 @@ import com.dat.erp.utils.CryptoUtils;
 @RequestMapping(path="/internal/v1/store-managers",consumes="application/json")
 @ConditionalOnProperty(name="app.store-manager.enabled", havingValue="true")
 class StoreManagerBridge {
+    private final CompanyRepository companies;
     private final AccountRepository accounts;
     private final JdbcTemplate db;
     private final StoreManagerGrantLedger ledger;
     private final String tenant, installation;
 
-    StoreManagerBridge(AccountRepository accounts, JdbcTemplate db, StoreManagerGrantLedger ledger,
+    StoreManagerBridge(CompanyRepository companies, AccountRepository accounts, JdbcTemplate db, StoreManagerGrantLedger ledger,
             @Value("${app.store-manager.company}") String tenant,
             @Value("${app.store-manager.installation}") String installation) {
-        this.accounts=accounts; this.db=db; this.ledger=ledger;
+        this.companies=companies; this.accounts=accounts; this.db=db; this.ledger=ledger;
         this.tenant=tenant; this.installation=installation;
     }
 
@@ -35,6 +37,7 @@ class StoreManagerBridge {
 
     private void scope(String requestedInstallation,String requestedTenant) {
         if (!installation.equals(requestedInstallation) || !tenant.equals(requestedTenant)) throw denied();
+        if (!companies.findByCode(tenant).filter(c -> Boolean.FALSE.equals(c.getIsDeleted())).isPresent()) throw denied();
     }
     private static ResponseStatusException denied() {
         return new ResponseStatusException(HttpStatus.FORBIDDEN);

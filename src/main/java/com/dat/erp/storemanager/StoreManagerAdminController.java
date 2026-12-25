@@ -16,6 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 import com.dat.erp.entities.Account;
+import com.dat.erp.repositories.customrepositories.CompanyRepository;
 import com.dat.erp.services.SecurityContextService;
 import com.dat.erp.repositories.customrepositories.AccountRepository;
 
@@ -25,6 +26,7 @@ import com.dat.erp.repositories.customrepositories.AccountRepository;
 class StoreManagerAdminController {
     private static final String CSRF = StoreManagerAdminController.class.getName() + ".csrf";
     private final SecurityContextService security;
+    private final CompanyRepository companies;
     private final AccountRepository accounts;
     private final StoreManagerGrantLedger ledger;
     private final JdbcTemplate db;
@@ -32,14 +34,14 @@ class StoreManagerAdminController {
     private final int port;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
 
-    StoreManagerAdminController(SecurityContextService security, AccountRepository accounts,
+    StoreManagerAdminController(SecurityContextService security, CompanyRepository companies, AccountRepository accounts,
             StoreManagerGrantLedger ledger, JdbcTemplate db,
             @Value("${app.store-manager.company}") String tenant,
             @Value("${app.store-manager.installation}") String installation,
             @Value("${app.store-manager.admin-origin}") String origin,
             @Value("${app.store-manager.lookup-token}") String lookupToken,
             @Value("${app.store-manager.lookup-port}") int port) {
-        this.security=security; this.accounts=accounts; this.ledger=ledger; this.db=db;
+        this.security=security; this.companies=companies; this.accounts=accounts; this.ledger=ledger; this.db=db;
         if (!tenant.matches("[A-Za-z0-9_-]{1,100}") || !installation.matches("[A-Za-z0-9_-]{1,100}")
                 || !origin.matches("https://[A-Za-z0-9.-]+(:[0-9]+)?") || lookupToken.length()<32
                 || port<1 || port>65535) throw new IllegalArgumentException("Invalid Manager configuration");
@@ -53,6 +55,7 @@ class StoreManagerAdminController {
 
     private Account administrator() {
         var user=security.getCurrentUser();
+        if (!companies.findByCode(tenant).filter(c -> Boolean.FALSE.equals(c.getIsDeleted())).isPresent()) throw denied();
         if (user==null || user.getAccount()==null || user.getAccount().getId()==null) throw denied();
         var admin=accounts.findDriverCandidateById(user.getAccount().getId()).orElseThrow(StoreManagerAdminController::denied);
         if (!StoreManagerEligibility.grantAdministrator(admin,tenant)) throw denied();
