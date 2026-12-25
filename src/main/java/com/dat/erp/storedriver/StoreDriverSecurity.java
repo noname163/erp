@@ -34,7 +34,7 @@ public class StoreDriverSecurity {
     public static final String BASE = "/internal/v1/store-drivers";
     private static final int MAX_BODY_BYTES = 4096;
     private static final Pattern SECRET = Pattern.compile("[A-Za-z0-9_-]{32,256}");
-    private static final Set<String> PATHS = Set.of(BASE + "/create", BASE + "/authenticate", BASE + "/validate", BASE + "/resolve");
+    private static final Set<String> PATHS = Set.of(BASE + "/search", BASE + "/create", BASE + "/authenticate", BASE + "/validate", BASE + "/resolve");
     private static final Set<String> LOOPBACK = Set.of("127.0.0.1", "::1", "0:0:0:0:0:0:0:1", "::ffff:127.0.0.1", "0:0:0:0:0:ffff:127.0.0.1");
 
     @Bean

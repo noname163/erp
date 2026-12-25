@@ -92,6 +92,15 @@ public class StoreDriverController {
         });
     }
 
+    @PostMapping("/search")
+    ResponseEntity<?> search(@RequestBody JsonNode body) {
+        if(!allowedFields(body,Set.of("term","after"))) return invalid();
+        String term=stripped(body,"term",64);
+        if(term==null || term.length()<2 || !body.path("after").isIntegralNumber() ||
+                !body.path("after").canConvertToLong() || body.get("after").asLong()<0) return invalid();
+        return StoreDriverAuditScope.call(()->ResponseEntity.ok(service.search(term,body.get("after").asLong())));
+    }
+
     @PostMapping("/resolve")
     ResponseEntity<?> resolve(@RequestBody JsonNode body) {
         if (!allowedFields(body, Set.of("profileId", "email")) || body.size() != 1) return invalid();
