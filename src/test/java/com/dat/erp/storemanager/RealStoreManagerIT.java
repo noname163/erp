@@ -46,6 +46,7 @@ class RealStoreManagerIT {
         config.add("spring.datasource.url",()->POSTGRES ? "jdbc:postgresql://127.0.0.1:55479/manager_http_fixture" : "jdbc:h2:mem:manager-http;DB_CLOSE_DELAY=-1");
     }
     @Autowired CompanyRepository companies;
+    @Autowired DepartmentRepository departments;
     @Autowired RoleRepository roles;
     @Autowired AccountRepository accounts;
     @Autowired UserProfileRepository profiles;
@@ -90,7 +91,17 @@ class RealStoreManagerIT {
         accounts.saveAndFlush(driver);
         var driverProfile=new UserProfile();
         driverProfile.setCode("driver-profile"); driverProfile.setCompanyCode(company.getCode());
+        var dept=new Department(); dept.setCode("dispatch");dept.setCompanyCode(company.getCode());dept.setName("Dispatch");
+        dept.setStatus(com.dat.erp.constants.CommonStatus.ACTIVATE);departments.saveAndFlush(dept);
+        driverProfile.setDepartment(dept);driverProfile.setFirstName("Fixture");driverProfile.setLastName("Driver");
         driverProfile.setAccount(driver); driverProfile.setIsActive(true); profiles.saveAndFlush(driverProfile);
+        var store=new JdbcTemplate(new org.springframework.jdbc.datasource.DriverManagerDataSource(
+                "jdbc:postgresql://127.0.0.1:55478/store_fixture","postgres","disposable-only"));
+        store.update("update bread_delivery set employee_ref=? where id=1",driverProfile.getId().toString());
+        store.update("""
+                insert into bread_driver_assignment(stop_id,trip_id,identity_source,company_ref,employee_ref,account_ref,order_id)
+                select 1,1,'ERP_HR','test-company',?,?,canonical_order_id from customer_portal_request where idempotency_key='fixture-request'
+                """,driverProfile.getId().toString(),driver.getId().toString());
         HttpHeaders admin=new HttpHeaders();
         admin.setBearerAuth(jwt.generateToken(account.getEmail(),account.getCode()));
         String adminPath="/api/store-manager/trips";
@@ -99,6 +110,8 @@ class RealStoreManagerIT {
         roles.saveAndFlush(role);
         var page=http.exchange(adminPath,HttpMethod.GET,new HttpEntity<>(admin),String.class);
         assertEquals(200,page.getStatusCode().value());
+        assertEquals("DEL-2026-0001",http.exchange(adminPath+"/lookup?code=DEL-2026-0001",HttpMethod.GET,
+                new HttpEntity<>(admin),com.fasterxml.jackson.databind.JsonNode.class).getBody().path("code").asText());
         var csrf=new com.fasterxml.jackson.databind.ObjectMapper().readTree(page.getBody()).get("csrfToken").asText();
         admin.set(HttpHeaders.COOKIE,page.getHeaders().getFirst(HttpHeaders.SET_COOKIE).split(";")[0]);
         admin.setOrigin("https://hr.test");
@@ -119,6 +132,10 @@ class RealStoreManagerIT {
         var revoke=Map.of("version",1,"active",false,"accountId",account.getId(),"profileId",profile.getId(),"reason","retired");
         request.PUT(java.net.http.HttpRequest.BodyPublishers.ofString(new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(revoke)));
         assertEquals(200,client.send(request.build(),java.net.http.HttpResponse.BodyHandlers.discarding()).statusCode());
+        assertEquals(8,store.queryForObject("select delivered_quantity from customer_order_item where id=(select order_item_id from portal_order_delivery_link where bread_delivery_id=1)",Integer.class));
+        assertEquals(22,store.queryForObject("select remaining_quantity from customer_order_item where id=(select order_item_id from portal_order_delivery_link where bread_delivery_id=1)",Integer.class));
+        assertEquals(1,store.queryForObject("select count(*) from delivery_confirmation_request where bread_delivery_id=1",Integer.class));
+        assertEquals(0,store.queryForObject("select count(*) from customer_debt",Integer.class));
         probe("revoked");
         probe("manager-offline-driver");
         assertEquals(2,db.queryForObject("select count(*) from store_manager_grant_event",Integer.class));

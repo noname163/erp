@@ -17,3 +17,9 @@ For grants, HR sends GET to the configured direct loopback Store port at `/inter
 ## Configuration
 
 Enable only after both private interfaces and HR database migration are ready. HR properties under `app.store-manager` are enabled, company, installation, admin-origin (exact HTTPS origin), lookup-port and lookup-token. The inbound credential is ERP_HR_STORE_MANAGER_TOKEN. Provision independent manager, lookup, customer and driver credentials server-side. The browser needs neither bridge credential.
+
+## Discovery and availability
+
+Store requests up to 50 current trip IDs per page via private POST `/internal/v1/store-managers/trips` with installation, company, accountId, profileId and an exclusive after cursor. Store resolves the labels locally. HR ADMIN uses GET `/api/store-manager/trips/lookup?code=...` to verify an exact delivery code before granting. The private lookup uses the installation and tenant configured on both servers.
+
+A new shared login checks both eligible HR identity paths before opening a session. A driver login returns 503 if the Manager service cannot rule out a collision. The existing HR endpoints return separate decisions. Taking the first successful response would discard this check. A future single HR classifier would need to apply both eligibility rules in one transaction, reject ambiguous credentials, and preserve the distinct driver-only password domain.

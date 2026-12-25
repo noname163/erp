@@ -15,7 +15,7 @@ def call(path, expected, data=None):
     except urllib.error.HTTPError as e:
         r=e
     with r:
-        assert r.status==expected,(path,r.status,expected)
+        assert r.status==expected,(path,r.status,expected,r.read(256) if r.status>=400 else b'')
         return r.headers,json.loads(r.read() or b'null')
 # Transparent loopback TCP relay allows stopping only the Manager connection.
 # Request bodies and responses are generated exclusively by the real services.
@@ -44,6 +44,17 @@ session_file = Path('target/real-manager-session')
 if sys.argv[1]=='granted':
     driver=call('/auth/login',200,{'username':'driver@example.test','password':'fixture password'})
     assert driver[1]['user']['role']=='DRIVER'
+    headers.update({'Cookie':driver[0]['Set-Cookie'].split(';')[0],'X-CSRF-Token':driver[1]['csrfToken']})
+    draft=call('/store/driver-work/stops/1',200)[1]
+    assert draft['stop']['status']=='DRAFT'
+    product=draft['items'][0]['product_id']
+    payload={'deliveryId':1,'version':0,'idempotencyKey':'00000000-0000-4000-8000-000000000017',
+             'items':[{'productId':product,'deliveredQty':10,'exchangedQty':1,'returnedQty':2}],
+             'payments':[{'method':'CASH','amount':50}],'discrepancyReason':'Fixture cash short'}
+    result=call('/store/driver-work/confirm',200,payload)[1]
+    assert result==call('/store/driver-work/confirm',200,payload)[1]
+    assert result['salesAmount']==7*draft['items'][0]['expected_unit_price']
+    del headers['Cookie'],headers['X-CSRF-Token']
     login = call('/auth/login',200,{'username':'manager@example.test','password':'fixture password'})
     assert login[1]['user']['role']=='MANAGER'
     cookie = login[0]['Set-Cookie'].split(';')[0]
@@ -64,7 +75,7 @@ else:
     assert call(path,200)[1][0]['id']==1
     detail=path+'/1'
     call(detail+'/reject',200,{'reconciliationVersion':1,'reason':'fixture rejected'})
-    price={'version':1,'productId':1,'unitPriceSnapshot':120,'reason':'fixture corrected'}
+    price={'version':1,'productId':product,'unitPriceSnapshot':120,'reason':'fixture corrected'}
     call(detail+'/price',200,price)
     call(detail+'/price',409,price)
     call(detail+'/approve',200,{'reconciliationVersion':2,'note':'fixture approved'})

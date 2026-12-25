@@ -36,3 +36,17 @@ reviews=$(docker exec "$store_db" psql -U postgres -d store_fixture -Atc "select
 cash=$(docker exec "$store_db" psql -U postgres -d store_fixture -Atc 'select count(*),sum(amount) from delivery_payment where bread_delivery_id=1')
 [[ "$cash" == '1|50.00' ]]
 echo 'PASS one price change, two versioned decisions and unchanged cash'
+kill "$pid"
+wait "$pid" || true
+java -jar "$store"/target/erp-store-*.jar --spring.datasource.url=jdbc:postgresql://127.0.0.1:55478/store_fixture --spring.datasource.username=postgres --spring.datasource.password=disposable-only --spring.jpa.hibernate.ddl-auto=validate --server.address=127.0.0.1 --server.port=18189 --server.forward-headers-strategy=framework --app.customer-portal.enabled=true --app.customer-portal.origin=https://store.test --app.cors.allowed-origins=https://store.test --app.store-manager.enabled=false >"$work/disabled.log" 2>&1 &
+pid=$!
+for _ in {1..120}; do
+  kill -0 "$pid"
+  if curl -s -o /dev/null http://127.0.0.1:18189/internal/v1/manager-trips/test-store/test-company/1; then break; fi
+  sleep 1
+done
+status=$(curl -s -o /dev/null -w '%{http_code}' -H 'Authorization: Bearer fixture-lookup-exclusive-private-token' http://127.0.0.1:18189/internal/v1/manager-trips/test-store/test-company/1)
+[[ "$status" == 404 ]]
+status=$(curl -s -o /dev/null -w '%{http_code}' -H 'Origin: https://store.test' -H 'X-Forwarded-Proto: https' -H 'Content-Type: application/json' -d '{"username":"manager@example.test","password":"fixture password"}' http://127.0.0.1:18189/api/auth/login)
+[[ "$status" == 401 ]]
+echo 'PASS disabled Manager bridge denies lookup and shared login'
