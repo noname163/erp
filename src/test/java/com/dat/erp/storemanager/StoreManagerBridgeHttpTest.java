@@ -35,8 +35,9 @@ class StoreManagerBridgeHttpTest {
     @Autowired AccountRepository accounts;
     @Autowired UserProfileRepository profiles;
     @Autowired JdbcTemplate db;
+    @Autowired com.dat.erp.utils.JwtUtils jwt;
 
-    @Test void loginAndTripValidationReadCurrentGrantAfterRevocation() {
+    @Test void loginAndTripValidationReadCurrentGrantAfterRevocation() throws Exception {
         var company=new Company();
         company.setCode("test-company");
         company.setName("Fixture");
@@ -63,8 +64,8 @@ class StoreManagerBridgeHttpTest {
         profiles.saveAndFlush(profile);
 
         // Model the PostgreSQL current-grant view for isolated H2 HTTP coverage.
-        db.execute("create table store_manager_current_grant(installation varchar, company_code varchar, trip_id bigint, account_id bigint, profile_id bigint, active boolean)");
-        db.update("insert into store_manager_current_grant values(?,?,?,?,?,true)",
+        db.execute("create table store_manager_current_grant(installation varchar, company_code varchar, trip_id bigint, account_id bigint, profile_id bigint, active boolean, version bigint default 1)");
+        db.update("insert into store_manager_current_grant values(?,?,?,?,?,true,1)",
                 "test-store","test-company",17,account.getId(),profile.getId());
         var headers=new HttpHeaders();
         headers.setBearerAuth(TOKEN);
@@ -78,6 +79,24 @@ class StoreManagerBridgeHttpTest {
         db.update("update store_manager_current_grant set active=false where trip_id=17");
         assertEquals(403,http.postForEntity(base+"validate",check,String.class).getStatusCode().value());
         assertEquals(403,http.postForEntity(base+"authenticate",login,String.class).getStatusCode().value());
+        // The account is an ordinary employee until HR changes its DB role.
+        HttpHeaders admin=new HttpHeaders();
+        admin.setBearerAuth(jwt.generateToken(account.getEmail(),account.getCode()));
+        String adminPath="/api/store-manager/trips";
+        assertEquals(403,http.exchange(adminPath,HttpMethod.GET,new HttpEntity<>(admin),String.class).getStatusCode().value());
+        role.setType(com.dat.erp.constants.RoleType.ROLE_ADMIN);
+        roles.saveAndFlush(role);
+        var page=http.exchange(adminPath,HttpMethod.GET,new HttpEntity<>(admin),String.class);
+        assertEquals(200,page.getStatusCode().value());
+        var csrf=new com.fasterxml.jackson.databind.ObjectMapper().readTree(page.getBody()).get("csrfToken").asText();
+        admin.set(HttpHeaders.COOKIE,page.getHeaders().getFirst(HttpHeaders.SET_COOKIE).split(";")[0]);
+        admin.setOrigin("https://hr.test");
+        var mutation=Map.of("version",1,"accountId",account.getId(),"profileId",profile.getId(),
+                "active",true,"reason","fixture");
+        assertEquals(403,http.exchange(adminPath+"/17",HttpMethod.PUT,new HttpEntity<>(mutation,admin),String.class).getStatusCode().value());
+        admin.set("X-Store-Manager-CSRF",csrf);
+        assertEquals(503,http.exchange(adminPath+"/17",HttpMethod.PUT,new HttpEntity<>(mutation,admin),String.class).getStatusCode().value());
+
     }
 
     @Test void privateValidationRequiresOwnCredentialAndExactTenant() {
