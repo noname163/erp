@@ -85,14 +85,33 @@ class StoreManagerAdminController {
             tenant,installation,after),token);
     }
 
+    record CandidateQuery(String email) {}
+    record Candidate(long accountId,long profileId,String name) {}
+
+    @PostMapping(path="/candidate",consumes="application/json")
+    @Transactional(readOnly=true)
+    Candidate candidate(@RequestBody CandidateQuery query,HttpServletRequest req,
+                        jakarta.servlet.http.HttpServletResponse res) {
+        administrator();
+        requireOriginAndToken(req);
+        res.setHeader("Cache-Control","no-store");
+        if(query.email()==null || query.email().length()>254 || !query.email().contains("@"))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        var matches=accounts.findDriverCandidatesByEmail(query.email().strip().toLowerCase(java.util.Locale.ROOT))
+                .stream().filter(a->StoreManagerEligibility.managerIdentity(a,tenant)).toList();
+        if(matches.size()!=1) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        var account=matches.get(0);
+        var profile=account.getUserProfile();
+        String name=java.util.stream.Stream.of(profile.getLastName(),profile.getFirstName())
+                .filter(java.util.Objects::nonNull).collect(java.util.stream.Collectors.joining(" ")).strip();
+        return new Candidate(account.getId(),profile.getId(),name);
+    }
+
     @PutMapping(path="/{trip}",consumes="application/json")
     @Transactional
     Grant change(@PathVariable long trip,@RequestBody Change body,HttpServletRequest req) {
         var admin=administrator();
-        var session=req.getSession(false);
-        String token=req.getHeader("X-Store-Manager-CSRF");
-        if (!origin.equals(req.getHeader("Origin")) || session==null || token==null
-                || !token.equals(session.getAttribute(CSRF))) throw denied();
+        requireOriginAndToken(req);
         if (trip<=0 || body.version()==null || body.version()<0 || body.version()==Long.MAX_VALUE
                 || body.active()==null || body.accountId()==null || body.accountId()<=0
                 || body.profileId()==null || body.profileId()<=0 || body.reason()==null
@@ -108,6 +127,13 @@ class StoreManagerAdminController {
                 new StoreManagerGrantLedger.Identity(body.accountId(),body.profileId()),body.active(),
                 admin.getId(),body.reason().strip())) throw new ResponseStatusException(HttpStatus.CONFLICT);
         return new Grant(trip,body.version()+1,body.active(),body.accountId(),body.profileId());
+    }
+
+    private void requireOriginAndToken(HttpServletRequest req) {
+        var session=req.getSession(false);
+        String token=req.getHeader("X-Store-Manager-CSRF");
+        if (!origin.equals(req.getHeader("Origin")) || session==null || token==null
+                || !token.equals(session.getAttribute(CSRF))) throw denied();
     }
 
     private void verifyTrip(long trip) {
