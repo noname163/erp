@@ -177,6 +177,17 @@ class StoreDriverHttpTest {
         assertEquals(HttpStatus.UNAUTHORIZED, post("/resolve", Map.of("profileId",Long.toString(profileId)), CUSTOMER_TOKEN).getStatusCode());
         Account account = accounts.findById(accountId).orElseThrow();
         UserProfile profile = profiles.findById(profileId).orElseThrow();
+        var search=Map.of("term","Tai Xe","after",0);
+        var found=post("/search",search,DRIVER_TOKEN);
+        assertEquals(HttpStatus.OK,found.getStatusCode());
+        assertEquals(COMPANY,json.readTree(found.getBody()).path("company").asText());
+        assertThat(found.getBody()).contains(Long.toString(profileId),"Tai Xe Nguyen").doesNotContain(mail,"subject","password");
+        assertEquals(HttpStatus.UNAUTHORIZED,post("/search",search,CUSTOMER_TOKEN).getStatusCode());
+        assertEquals(HttpStatus.BAD_REQUEST,post("/search",Map.of("term","T","after",0),DRIVER_TOKEN).getStatusCode());
+        profile.setIsActive(false); profiles.saveAndFlush(profile);
+        var hidden=json.readTree(post("/search",search,DRIVER_TOKEN).getBody()).path("drivers");
+        for(var row:hidden) assertThat(row.path("profileId").asText()).isNotEqualTo(Long.toString(profileId));
+        profile.setIsActive(true); profiles.saveAndFlush(profile);
         assertEquals(mail, account.getEmail());
         assertEquals(COMPANY, account.getCompanyCode());
         assertEquals(COMPANY, profile.getCompanyCode());
@@ -367,7 +378,7 @@ class StoreDriverHttpTest {
                 "subject", identity.get("subject").asText());
     }
 
-    private ResponseEntity<String> post(String suffix, Map<String, String> body, String serviceToken) {
+    private ResponseEntity<String> post(String suffix, Map<String, ?> body, String serviceToken) {
         return http.postForEntity(BASE + suffix, new HttpEntity<>(body, headers(serviceToken)), String.class);
     }
 

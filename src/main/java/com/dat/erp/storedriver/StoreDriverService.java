@@ -138,6 +138,23 @@ public class StoreDriverService {
         return candidate != null && candidate.identity().equals(identity) ? candidate : null;
     }
 
+    record DriverOption(String profileId,String displayName,String employeeNumber) {}
+    record SearchPage(String company,List<DriverOption> drivers,long next) {}
+    @Transactional(readOnly=true)
+    public SearchPage search(String term,long after) {
+        StoreDriverAuditScope.requireActive();
+        verifyScope();
+        var ids=accounts.searchDispatchProfiles(companyCode,departmentCode,term.toLowerCase(java.util.Locale.ROOT),
+                after,org.springframework.data.domain.PageRequest.of(0,10));
+        var results=new java.util.ArrayList<DriverOption>();
+        for(long id:ids){
+            var candidate=resolveAssignment(id);
+            if(candidate!=null) results.add(new DriverOption(Long.toString(id),candidate.displayName(),
+                    accounts.findDriverCandidateById(Long.valueOf(candidate.identity().subject())).orElseThrow().getUserProfile().getEmployeeNumber()));
+        }
+        return new SearchPage(companyCode,results,ids.size()==10 ? ids.get(9) : 0);
+    }
+
     private void verifyScope() {
         requireCompany(companies.findByCode(companyCode).orElse(null));
         configuredEmployeeRole();
