@@ -19,6 +19,7 @@ import org.springframework.test.context.DynamicPropertySource;
 class StoreManagerBridgeHttpTest {
     static final String TOKEN=UUID.randomUUID().toString();
     @Autowired TestRestTemplate http;
+    @org.springframework.boot.test.web.server.LocalServerPort int port;
     @DynamicPropertySource
     static void configure(DynamicPropertyRegistry config) {
         config.add("app.store-manager.enabled",()->true);
@@ -27,6 +28,7 @@ class StoreManagerBridgeHttpTest {
         config.add("app.store-manager.company",()->"test-company");
         config.add("app.store-manager.installation",()->"test-store");
         config.add("app.store-manager.admin-origin",()->"https://hr.test");
+        config.add("cors.allowed-origins",()->"https://hr.test");
         config.add("ERP_HR_STORE_MANAGER_TOKEN",()->TOKEN);
         config.add("spring.datasource.url",()->"jdbc:h2:mem:manager-http;DB_CLOSE_DELAY=-1");
     }
@@ -93,9 +95,16 @@ class StoreManagerBridgeHttpTest {
         admin.setOrigin("https://hr.test");
         var mutation=Map.of("version",1,"accountId",account.getId(),"profileId",profile.getId(),
                 "active",true,"reason","fixture");
-        assertEquals(403,http.exchange(adminPath+"/17",HttpMethod.PUT,new HttpEntity<>(mutation,admin),String.class).getStatusCode().value());
-        admin.set("X-Store-Manager-CSRF",csrf);
-        assertEquals(503,http.exchange(adminPath+"/17",HttpMethod.PUT,new HttpEntity<>(mutation,admin),String.class).getStatusCode().value());
+        var request=java.net.http.HttpRequest.newBuilder(java.net.URI.create("http://127.0.0.1:"+port+adminPath+"/17"))
+                .header("Authorization",admin.getFirst(HttpHeaders.AUTHORIZATION))
+                .header("Cookie",admin.getFirst(HttpHeaders.COOKIE))
+                .header("Content-Type","application/json")
+                .header("Origin","https://hr.test")
+                .PUT(java.net.http.HttpRequest.BodyPublishers.ofString(new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(mutation)));
+        var client=java.net.http.HttpClient.newHttpClient();
+        assertEquals(403,client.send(request.build(),java.net.http.HttpResponse.BodyHandlers.discarding()).statusCode());
+        request.header("X-Store-Manager-CSRF",csrf);
+        assertEquals(503,client.send(request.build(),java.net.http.HttpResponse.BodyHandlers.discarding()).statusCode());
 
     }
 
