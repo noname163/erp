@@ -378,7 +378,7 @@ class StoreDriverHttpTest {
                 "subject", identity.get("subject").asText());
     }
 
-    private ResponseEntity<String> post(String suffix, Map<String, String> body, String serviceToken) {
+    private ResponseEntity<String> post(String suffix, Map<String, ?> body, String serviceToken) {
         return http.postForEntity(BASE + suffix, new HttpEntity<>(body, headers(serviceToken)), String.class);
     }
 
