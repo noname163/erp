@@ -14,7 +14,14 @@ import ch.qos.logback.core.spi.FilterReply;
 public final class StoreDriverPrivateLogFilter extends TurboFilter {
     @Override
     public FilterReply decide(Marker marker, Logger logger, Level level, String format, Object[] params, Throwable t) {
-        if (!StoreDriverAuditScope.isActive()) return FilterReply.NEUTRAL;
+        var attributes = org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
+        boolean managerRequest = false;
+        if (attributes instanceof org.springframework.web.context.request.ServletRequestAttributes servlet) {
+            var request = servlet.getRequest();
+            String path = request.getRequestURI().substring(request.getContextPath().length());
+            managerRequest = path.startsWith("/internal/v1/store-managers/") || path.startsWith("/api/store-manager/");
+        }
+        if (!StoreDriverAuditScope.isActive() && !managerRequest) return FilterReply.NEUTRAL;
         String name = logger.getName();
         if (name.startsWith("org.hibernate.engine.jdbc.spi.SqlExceptionHelper")
                 || name.startsWith("org.hibernate.orm.jdbc.bind")
