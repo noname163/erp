@@ -139,7 +139,7 @@ public class StoreDriverService {
     }
 
     record DriverOption(String profileId,String displayName,String employeeNumber) {}
-    record SearchPage(List<DriverOption> drivers,long next) {}
+    record SearchPage(String company,List<DriverOption> drivers,long next) {}
     @Transactional(readOnly=true)
     public SearchPage search(String term,long after) {
         StoreDriverAuditScope.requireActive();
@@ -152,7 +152,7 @@ public class StoreDriverService {
             if(candidate!=null) results.add(new DriverOption(Long.toString(id),candidate.displayName(),
                     accounts.findDriverCandidateById(Long.valueOf(candidate.identity().subject())).orElseThrow().getUserProfile().getEmployeeNumber()));
         }
-        return new SearchPage(results,ids.size()==10 ? ids.get(9) : 0);
+        return new SearchPage(companyCode,results,ids.size()==10 ? ids.get(9) : 0);
     }
 
     private void verifyScope() {
