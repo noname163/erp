@@ -17,8 +17,33 @@ def call(path, expected, data=None):
     with r:
         assert r.status==expected,(path,r.status,expected)
         return r.headers,json.loads(r.read() or b'null')
+# Transparent loopback TCP relay allows stopping only the Manager connection.
+# Request bodies and responses are generated exclusively by the real services.
+if sys.argv[1] in ('granted','revoked'):
+    import socket, socketserver, threading, select
+    class Relay(socketserver.BaseRequestHandler):
+        def handle(self):
+            with socket.create_connection(('127.0.0.1',18190),timeout=4) as upstream:
+                while True:
+                    ready,_,_=select.select([self.request,upstream],[],[],5)
+                    if not ready: return
+                    for peer in ready:
+                        block=peer.recv(16384)
+                        if not block: return
+                        (upstream if peer is self.request else self.request).sendall(block)
+    class Listener(socketserver.ThreadingTCPServer):
+        allow_reuse_address=True
+        daemon_threads=True
+    relay=Listener(('127.0.0.1',18192),Relay)
+    threading.Thread(target=relay.serve_forever,daemon=True).start()
+if sys.argv[1]=='manager-offline-driver':
+    call('/auth/login',503,{'username':'driver@example.test','password':'fixture password'})
+    print('PASS driver login fails closed while Manager collision check is offline')
+    sys.exit(0)
 session_file = Path('target/real-manager-session')
 if sys.argv[1]=='granted':
+    driver=call('/auth/login',200,{'username':'driver@example.test','password':'fixture password'})
+    assert driver[1]['user']['role']=='DRIVER'
     login = call('/auth/login',200,{'username':'manager@example.test','password':'fixture password'})
     assert login[1]['user']['role']=='MANAGER'
     cookie = login[0]['Set-Cookie'].split(';')[0]

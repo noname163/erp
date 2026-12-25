@@ -26,6 +26,11 @@ class RealStoreManagerIT {
         if(!POSTGRES) throw new IllegalStateException("Disposable PostgreSQL required");
         config.add("server.address",()->"127.0.0.1");
         config.add("server.port",()->18190);
+        config.add("app.store-driver.enabled",()->true);
+        config.add("ERP_HR_STORE_DRIVER_COMPANY",()->"test-company");
+        config.add("ERP_HR_STORE_DRIVER_DEPARTMENT",()->"dispatch");
+        config.add("ERP_HR_STORE_DRIVER_ROLE",()->"driver-employee");
+        config.add("ERP_HR_STORE_DRIVER_TOKEN",()->"fixture-driver-exclusive-private-token");
         config.add("app.store-manager.enabled",()->true);
         config.add("app.store-manager.lookup-token",()->LOOKUP);
         config.add("app.store-manager.lookup-port",()->18189);
@@ -74,6 +79,18 @@ class RealStoreManagerIT {
         profiles.saveAndFlush(profile);
 
         db.execute(java.nio.file.Files.readString(java.nio.file.Path.of("ops/db/store-manager-grants-v1.sql")));
+        var driverRole=new Role();
+        driverRole.setCode("driver-employee"); driverRole.setName("Driver employee");
+        driverRole.setType("EMPLOYEE"); driverRole.setIsPublic(true); roles.saveAndFlush(driverRole);
+        var driver=new Account();
+        driver.setCode("driver-account"); driver.setEmail("driver@example.test");
+        driver.setCompanyCode(company.getCode()); driver.setRole(driverRole); driver.setIsActive(true);
+        driver.setStoreDriverOnly(true); driver.setStoreDriverEnabled(true);
+        driver.setPasswordHash(com.dat.erp.storedriver.StoreDriverPassword.hash("fixture password"));
+        accounts.saveAndFlush(driver);
+        var driverProfile=new UserProfile();
+        driverProfile.setCode("driver-profile"); driverProfile.setCompanyCode(company.getCode());
+        driverProfile.setAccount(driver); driverProfile.setIsActive(true); profiles.saveAndFlush(driverProfile);
         HttpHeaders admin=new HttpHeaders();
         admin.setBearerAuth(jwt.generateToken(account.getEmail(),account.getCode()));
         String adminPath="/api/store-manager/trips";
@@ -103,6 +120,7 @@ class RealStoreManagerIT {
         request.PUT(java.net.http.HttpRequest.BodyPublishers.ofString(new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(revoke)));
         assertEquals(200,client.send(request.build(),java.net.http.HttpResponse.BodyHandlers.discarding()).statusCode());
         probe("revoked");
+        probe("manager-offline-driver");
         assertEquals(2,db.queryForObject("select count(*) from store_manager_grant_event",Integer.class));
     }
 
