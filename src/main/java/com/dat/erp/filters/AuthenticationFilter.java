@@ -39,6 +39,7 @@ public class AuthenticationFilter extends OncePerRequestFilter {
         String servletPath = path.substring(request.getContextPath().length());
         if (servletPath.equals(com.dat.erp.storeidentity.StoreCustomerIdentitySecurity.BASE)
                 || servletPath.startsWith(com.dat.erp.storeidentity.StoreCustomerIdentitySecurity.BASE + "/")
+                || servletPath.startsWith("/internal/v1/store-managers/")
                 || servletPath.equals(com.dat.erp.storedriver.StoreDriverSecurity.BASE)
                 || servletPath.startsWith(com.dat.erp.storedriver.StoreDriverSecurity.BASE + "/")) {
             return true;

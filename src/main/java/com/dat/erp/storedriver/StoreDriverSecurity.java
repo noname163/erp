@@ -51,7 +51,27 @@ public class StoreDriverSecurity {
                 .requestCache(cache -> cache.disable())
                 .csrf(csrf -> csrf.disable())
                 .authorizeHttpRequests(auth -> auth.anyRequest().permitAll())
-                .addFilterBefore(new CredentialFilter(enabled, token), AuthorizationFilter.class)
+                .addFilterBefore(new CredentialFilter(enabled, token, PATHS), AuthorizationFilter.class)
+                .build();
+    }
+
+    @Bean
+    @Order(2)
+    SecurityFilterChain storeManagerChain(HttpSecurity http,
+            @Value("${app.store-manager.enabled:false}") boolean enabled,
+            @Value("${ERP_HR_STORE_MANAGER_TOKEN:}") String token,
+            @Value("${ERP_HR_STORE_SHARED_TOKEN:}") String customerToken,
+            @Value("${ERP_HR_STORE_DRIVER_TOKEN:}") String driverToken,
+            @Value("${app.store-manager.lookup-token:}") String lookupToken) throws Exception {
+        if (enabled && (!SECRET.matcher(token).matches() || token.equals(customerToken) || token.equals(driverToken) || token.equals(lookupToken) || lookupToken.equals(customerToken) || lookupToken.equals(driverToken) || !SECRET.matcher(lookupToken).matches())) {
+            throw new IllegalStateException("Store manager requires a distinct securely provisioned service credential");
+        }
+        return http.securityMatcher(PathPatternRequestMatcher.withDefaults().matcher("/internal/v1/store-managers/**"))
+                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .requestCache(cache -> cache.disable())
+                .csrf(csrf -> csrf.disable())
+                .authorizeHttpRequests(auth -> auth.anyRequest().permitAll())
+                .addFilterBefore(new CredentialFilter(enabled, token, Set.of("/internal/v1/store-managers/authenticate", "/internal/v1/store-managers/validate", "/internal/v1/store-managers/trips")), AuthorizationFilter.class)
                 .build();
     }
 
@@ -59,7 +79,10 @@ public class StoreDriverSecurity {
         private final boolean enabled;
         private final byte[] secret;
 
-        private CredentialFilter(boolean enabled, String token) {
+        private final Set<String> paths;
+
+        private CredentialFilter(boolean enabled, String token, Set<String> paths) {
+            this.paths = paths;
             this.enabled = enabled;
             this.secret = token.getBytes(StandardCharsets.US_ASCII);
         }
@@ -71,7 +94,7 @@ public class StoreDriverSecurity {
             response.setHeader("Cache-Control", "no-store");
             // No forwarding headers are accepted as a substitute for the direct peer.
             // The reverse proxy must independently exclude all /internal/ routes.
-            if (!enabled || !"POST".equals(request.getMethod()) || !PATHS.contains(path)
+            if (!enabled || !"POST".equals(request.getMethod()) || !paths.contains(path)
                     || request.getQueryString() != null || !LOOPBACK.contains(request.getRemoteAddr())) {
                 response.setStatus(HttpServletResponse.SC_NOT_FOUND);
                 return;

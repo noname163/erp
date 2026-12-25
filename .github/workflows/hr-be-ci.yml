@@ -42,3 +42,25 @@ jobs:
           path: ${{ runner.temp }}/erp-hr-out/
           if-no-files-found: error
           retention-days: 7
+  manager-postgres-http:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: manager_fixture
+          POSTGRES_PASSWORD: disposable-only
+          POSTGRES_DB: manager_http_fixture
+        ports:
+          - 55479:5432
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: mvn --batch-mode --no-transfer-progress -Dmanager.disposable-postgres=true -Dtest=StoreManagerBridgeHttpTest,StoreManagerEligibilityTest test
