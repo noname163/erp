@@ -93,10 +93,12 @@ class RealStoreManagerIT {
         driverProfile.setCode("driver-profile"); driverProfile.setCompanyCode(company.getCode());
         var dept=new Department(); dept.setCode("dispatch");dept.setCompanyCode(company.getCode());dept.setName("Dispatch");
         dept.setStatus(com.dat.erp.constants.CommonStatus.ACTIVATE);departments.saveAndFlush(dept);
-        driverProfile.setDepartment(dept);driverProfile.setFirstName("Fixture");driverProfile.setLastName("Driver");
+        driverProfile.setEmployeeNumber("FIX-DR1");driverProfile.setDepartment(dept);driverProfile.setFirstName("Fixture");driverProfile.setLastName("Driver");
         driverProfile.setAccount(driver); driverProfile.setIsActive(true); profiles.saveAndFlush(driverProfile);
         var store=new JdbcTemplate(new org.springframework.jdbc.datasource.DriverManagerDataSource(
                 "jdbc:postgresql://127.0.0.1:55478/store_fixture","postgres","disposable-only"));
+        store.update("insert into customer_portal_account(username,password_hash,role,enabled) values(?,?,'OPERATOR',true)",
+                "fixture-planner",new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder().encode("fixture password"));
         store.update("update bread_delivery set employee_ref=? where id=1",driverProfile.getId().toString());
         store.update("""
                 insert into bread_driver_assignment(stop_id,trip_id,identity_source,company_ref,employee_ref,account_ref,order_id)

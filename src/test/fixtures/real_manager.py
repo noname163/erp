@@ -42,6 +42,20 @@ if sys.argv[1]=='manager-offline-driver':
     sys.exit(0)
 session_file = Path('target/real-manager-session')
 if sys.argv[1]=='granted':
+    planner=call('/auth/login',200,{'username':'fixture-planner','password':'fixture password'})
+    headers.update({'Cookie':planner[0]['Set-Cookie'].split(';')[0],'X-CSRF-Token':planner[1]['csrfToken']})
+    options=call('/store/driver-planning/search',200,{'term':'Fixture','after':0})[1]['drivers']
+    option,=options
+    assert set(option)=={'profileId','displayName','employeeNumber'} and option['employeeNumber']=='FIX-DR1'
+    selection=call('/store/driver-planning/resolve',200,{'profileId':option['profileId']})[1]
+    trip={'deliveryCode':'PICKER-FIXTURE','deliveryDate':'2026-01-15','vehicleId':1,'driverCode':option['displayName'],
+          'driverProfileId':option['profileId'],'selectedDriver':selection['driverId'],
+          'allocations':[{'customerId':1,'productId':1,'allocatedQuantity':2,'expectedUnitPrice':47200,'expectedCollectionAmount':0}]}
+    saved=call('/store/deliveries',200,trip)[1]
+    detail=call('/store/deliveries/'+str(saved['id']),200)[1]
+    assert detail['driverCode']==option['displayName'] and detail['expectedTotalSalesAmount']==94400 and detail['expectedTotalCollectionAmount']==0
+    print('PASS real planner search, resolve, create and read verified driver with planned sales 94400 and collection 0')
+    del headers['Cookie'],headers['X-CSRF-Token']
     driver=call('/auth/login',200,{'username':'driver@example.test','password':'fixture password'})
     assert driver[1]['user']['role']=='DRIVER'
     headers.update({'Cookie':driver[0]['Set-Cookie'].split(';')[0],'X-CSRF-Token':driver[1]['csrfToken']})
