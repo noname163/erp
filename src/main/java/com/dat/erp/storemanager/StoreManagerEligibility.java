@@ -15,7 +15,7 @@ final class StoreManagerEligibility {
     private StoreManagerEligibility() {}
 
     static boolean grantAdministrator(Account account, String company) {
-        return activeOrdinaryAccount(account, company)
+        return managerIdentity(account, company)
                 && RoleType.ROLE_ADMIN.equals(account.getRole().getType());
     }
 

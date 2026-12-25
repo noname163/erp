@@ -17,6 +17,19 @@ class StoreManagerEligibilityTest {
         a.setUserProfile(p);return a;
     }
 
+    @Test void inactiveOrUnlinkedProfileCannotAdministerGrants() {
+        var admin = account(RoleType.ROLE_ADMIN);
+        var profile = admin.getUserProfile();
+        profile.setIsActive(false);
+        assertFalse(StoreManagerEligibility.grantAdministrator(admin, TENANT));
+        profile.setIsActive(true);
+        profile.setCompanyCode("CMP-OTHER");
+        assertFalse(StoreManagerEligibility.grantAdministrator(admin, TENANT));
+        profile.setCompanyCode(TENANT);
+        profile.setAccount(null);
+        assertFalse(StoreManagerEligibility.grantAdministrator(admin, TENANT));
+    }
+
     @Test void exactActiveTenantAdminOnly() {
         var a=account(RoleType.ROLE_ADMIN);
         assertTrue(StoreManagerEligibility.grantAdministrator(a,TENANT));
