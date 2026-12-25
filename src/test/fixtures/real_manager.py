@@ -60,6 +60,7 @@ elif sys.argv[1]=='outage':
     session_file.unlink()
 else:
     call('/store/manager-work/trips/2/stops',403)
+    assert call("/store/manager-work/trips",200)[1]["trips"][0]["delivery_code"]=="DEL-2026-0001"
     assert call(path,200)[1][0]['id']==1
     detail=path+'/1'
     call(detail+'/reject',200,{'reconciliationVersion':1,'reason':'fixture rejected'})

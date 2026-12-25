@@ -136,6 +136,34 @@ class StoreManagerAdminController {
                 || !token.equals(session.getAttribute(CSRF))) throw denied();
     }
 
+    record TripChoice(long id,String code,String route,String date) {}
+
+    @GetMapping("/lookup")
+    TripChoice lookup(@RequestParam String code,jakarta.servlet.http.HttpServletResponse response) {
+        administrator();
+        response.setHeader("Cache-Control","no-store");
+        if(!code.matches("[A-Za-z0-9_-]{1,50}")) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        URI uri=URI.create("http://127.0.0.1:"+port+"/internal/v1/manager-trips/"+installation+"/"+tenant+"/by-code/"+code);
+        var request=HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(3))
+                .header("Authorization","Bearer "+lookupToken).GET().build();
+        try {
+            var result=http.send(request,HttpResponse.BodyHandlers.ofInputStream());
+            try(var body=result.body()) {
+                if(result.statusCode()==404) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+                if(result.statusCode()!=200) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+                byte[] bytes=body.readNBytes(4097);
+                if(bytes.length>4096) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+                var trip=new com.fasterxml.jackson.databind.ObjectMapper().readValue(bytes,TripChoice.class);
+                if(trip.id()<=0 || !code.equals(trip.code()) || trip.route()==null || trip.date()==null)
+                    throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+                return trip;
+            }
+        } catch(InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+        } catch(java.io.IOException e) { throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE); }
+    }
+
     private void verifyTrip(long trip) {
         URI uri=URI.create("http://127.0.0.1:"+port+"/internal/v1/manager-trips/"+installation+"/"+tenant+"/"+trip);
         var request=HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(3))

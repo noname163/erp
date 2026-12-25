@@ -71,7 +71,7 @@ public class StoreDriverSecurity {
                 .requestCache(cache -> cache.disable())
                 .csrf(csrf -> csrf.disable())
                 .authorizeHttpRequests(auth -> auth.anyRequest().permitAll())
-                .addFilterBefore(new CredentialFilter(enabled, token, Set.of("/internal/v1/store-managers/authenticate", "/internal/v1/store-managers/validate")), AuthorizationFilter.class)
+                .addFilterBefore(new CredentialFilter(enabled, token, Set.of("/internal/v1/store-managers/authenticate", "/internal/v1/store-managers/validate", "/internal/v1/store-managers/trips")), AuthorizationFilter.class)
                 .build();
     }
 

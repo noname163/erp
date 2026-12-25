@@ -61,6 +61,21 @@ class StoreManagerBridge {
         return new Result(installation,tenant,a.getId(),profile);
     }
 
+    record Cursor(String installation,String company,long accountId,long profileId,long after) {}
+
+    @PostMapping("/trips")
+    @Transactional(readOnly=true)
+    List<Long> trips(@RequestBody Cursor body) {
+        scope(body.installation(),body.company());
+        var account=accounts.findDriverCandidateById(body.accountId()).orElseThrow(StoreManagerBridge::denied);
+        if(!StoreManagerEligibility.managerIdentity(account,tenant) || account.getUserProfile().getId()!=body.profileId()
+                || body.after()<0) throw denied();
+        return db.queryForList("""
+            select trip_id from store_manager_current_grant where installation=? and company_code=?
+              and account_id=? and profile_id=? and active and trip_id>? order by trip_id limit 50
+            """,Long.class,installation,tenant,body.accountId(),body.profileId(),body.after());
+    }
+
     @PostMapping("/validate")
     @Transactional(readOnly=true)
     Result validate(@RequestBody Check body) {
