@@ -193,27 +193,23 @@ class RealStoreManagerIT {
         db.update("UPDATE account SET store_username='fixture-driver' WHERE id=?", driver.getId());
         store.update("INSERT INTO portal_username_claim(username,owner_id,kind) VALUES (?,?,'DRIVER')",
                 "fixture-driver", java.util.UUID.randomUUID());
-        assertEquals(0, new ProcessBuilder("python3", "src/test/fixtures/real_manager.py", "credentials",
-                spool.toAbsolutePath().toString()).inheritIO().start().waitFor());
+        probe("credentials", spool.toAbsolutePath().toString());
         assertEquals(3L, db.queryForObject("SELECT count(*) FROM store_credential_state WHERE verified_email IS NOT NULL", Long.class));
         denyCrossScopeCredentials(port, account.getId(), profile.getId());
-        assertEquals(0, new ProcessBuilder("python3", "src/test/fixtures/real_manager.py", "negative-issue",
-                spool.toAbsolutePath().toString(), "expired").inheritIO().start().waitFor());
+        probe("negative-issue", spool.toAbsolutePath().toString(), "expired");
         db.update("UPDATE store_credential_token SET expires_at=now() - interval '1 second' WHERE purpose='RESET'");
-        assertEquals(0, new ProcessBuilder("python3", "src/test/fixtures/real_manager.py", "negative-consume",
-                spool.toAbsolutePath().toString(), "expired").inheritIO().start().waitFor());
-        assertEquals(0, new ProcessBuilder("python3", "src/test/fixtures/real_manager.py", "negative-issue",
-                spool.toAbsolutePath().toString(), "disabled").inheritIO().start().waitFor());
+        probe("negative-consume", spool.toAbsolutePath().toString(), "expired");
+        probe("negative-issue", spool.toAbsolutePath().toString(), "disabled");
         db.update("UPDATE store_customer_identity SET active=false WHERE canonical_username='fixture-new-buyer'");
-        assertEquals(0, new ProcessBuilder("python3", "src/test/fixtures/real_manager.py", "negative-consume",
-                spool.toAbsolutePath().toString(), "disabled").inheritIO().start().waitFor());
+        probe("negative-consume", spool.toAbsolutePath().toString(), "disabled");
         assertEquals(0L, db.queryForObject("SELECT count(*) FROM store_credential_token WHERE octet_length(digest) <> 32", Long.class));
         org.junit.jupiter.api.Assertions.assertTrue(CryptoUtils.verifyHash("fixture password",
                 db.queryForObject("SELECT password_hash FROM account WHERE id=?", String.class, account.getId())));
         // The first probe's manager cookie is intentionally stale after password changes.
         // Refresh it for the later exact-trip revocation and outage checks.
-        assertEquals(0, new ProcessBuilder("python3", "src/test/fixtures/real_manager.py", "refresh-session")
-                .inheritIO().start().waitFor());
+        probe("refresh-session");
+        // The fixture's native HR JWT expires after 12 seconds, before the longer Store flow finishes.
+        request.setHeader("Authorization", "Bearer " + jwt.generateToken(account.getEmail(), account.getCode()));
         var revoke=Map.of("version",1,"active",false,"accountId",account.getId(),"profileId",profile.getId(),"reason","retired");
         request.PUT(java.net.http.HttpRequest.BodyPublishers.ofString(new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(revoke)));
         assertEquals(200,client.send(request.build(),java.net.http.HttpResponse.BodyHandlers.discarding()).statusCode());
@@ -243,7 +239,12 @@ class RealStoreManagerIT {
         assertEquals(403, http.send(wrongCompany, java.net.http.HttpResponse.BodyHandlers.discarding()).statusCode());
     }
 
-    private void probe(String state) throws Exception {
-        assertEquals(0,new ProcessBuilder("python3","src/test/fixtures/real_manager.py",state).inheritIO().start().waitFor());
+    private void probe(String... args) throws Exception {
+        var command = new java.util.ArrayList<>(java.util.List.of("python3", "src/test/fixtures/real_manager.py"));
+        command.addAll(java.util.List.of(args));
+        var process = new ProcessBuilder(command).redirectErrorStream(true).start();
+        var output = new String(process.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        System.out.print(output);
+        assertEquals(0, process.waitFor(), "Disposable Store probe: " + args[0]);
     }
 }

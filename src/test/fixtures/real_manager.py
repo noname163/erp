@@ -142,7 +142,13 @@ if sys.argv[1] == 'credentials':
         print('PASS HR credentials, CSRF, ownership, email delivery, replay and session reset', original['role'])
     login('manager@example.test', 'replacement fixture password')
     login('legacy-buyer@example.test', 'fixture password')
+    login('fixture-new-buyer', 'replacement fixture password')
+    rate_payload = {'currentPassword':'wrong fixture password','newPassword':'third fixture password'}
+    call('/auth/profile/password', 403, rate_payload)
+    call('/auth/profile/password', 403, rate_payload)
+    call('/auth/profile/password', 429, rate_payload)
     assert not (spool / 'driver@example.test').exists()
+    print('PASS HR reauthentication quota and optional recovery email')
     sys.exit(0)
 if sys.argv[1]=='granted':
     call('/auth/customer/register',201,{'username':'fixture-new-buyer','password':'disposable fixture password',
