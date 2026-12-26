@@ -166,6 +166,23 @@ public class StoreDriverController {
         });
     }
 
+    @PostMapping("/profile")
+    ResponseEntity<?> profile(@RequestBody JsonNode body) {
+        if (!allowedFields(body, VALIDATE_FIELDS)) return invalid();
+        String company = text(body, "company");
+        Long employee = positiveId(text(body, "employee"));
+        Long subject = positiveId(text(body, "subject"));
+        if (company == null || !CODE.matcher(company).matches() || employee == null || subject == null) return invalid();
+        return StoreDriverAuditScope.call(() -> {
+            try {
+                var details = service.profile(company, employee, subject);
+                return details == null ? error(HttpStatus.UNAUTHORIZED, "INVALID_CREDENTIALS") : ResponseEntity.ok(details);
+            } catch (RuntimeException ex) {
+                return error(HttpStatus.SERVICE_UNAVAILABLE, "IDENTITY_UNAVAILABLE");
+            }
+        });
+    }
+
     @ExceptionHandler(HttpMessageNotReadableException.class)
     ResponseEntity<?> malformed() {
         return invalid();

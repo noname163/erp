@@ -64,15 +64,40 @@ class StoreManagerBridge {
         if (candidates.size()!=1) throw denied();
         var a=candidates.get(0);
         long profile=a.getUserProfile().getId();
-        if (!Boolean.TRUE.equals(db.queryForObject("""
-            SELECT EXISTS (SELECT 1 FROM store_manager_current_grant WHERE installation=? AND company_code=?
-                AND account_id=? AND profile_id=? AND active)
-            """,Boolean.class,installation,tenant,a.getId(),profile))
+        if (!hasActiveGrant(a.getId(), profile)
                 || !CryptoUtils.verifyHash(body.password(),a.getPasswordHash())) throw denied();
         return new Result(installation,tenant,a.getId(),profile);
     }
 
     record Cursor(String installation,String company,long accountId,long profileId,long after) {}
+
+    record ProfileRequest(String installation, String company, long accountId, long profileId) {}
+
+    record OwnProfile(Result identity, String username, String name, String phone, String email) {
+        @Override public String toString() { return "ManagerOwnProfile[redacted]"; }
+    }
+
+    @PostMapping("/profile")
+    @Transactional(readOnly = true)
+    OwnProfile profile(@RequestBody ProfileRequest body) {
+        scope(body.installation(), body.company());
+        var account = accounts.findDriverCandidateById(body.accountId()).orElseThrow(StoreManagerBridge::denied);
+        if (!StoreManagerEligibility.managerIdentity(account, tenant) || account.getUserProfile().getId() != body.profileId()
+                || !hasActiveGrant(body.accountId(), body.profileId())) throw denied();
+        var profile = account.getUserProfile();
+        String name = java.util.stream.Stream.of(profile.getLastName(), profile.getFirstName())
+                .filter(java.util.Objects::nonNull).map(String::strip).filter(part -> !part.isEmpty())
+                .collect(java.util.stream.Collectors.joining(" "));
+        return new OwnProfile(new Result(installation, tenant, body.accountId(), body.profileId()),
+                account.getEmail(), name, profile.getPhoneNumber(), account.getEmail());
+    }
+
+    private boolean hasActiveGrant(long accountId, long profileId) {
+        return Boolean.TRUE.equals(db.queryForObject("""
+            SELECT EXISTS (SELECT 1 FROM store_manager_current_grant WHERE installation=? AND company_code=?
+                AND account_id=? AND profile_id=? AND active)
+            """, Boolean.class, installation, tenant, accountId, profileId));
+    }
 
     @PostMapping("/trips")
     @Transactional(readOnly=true)

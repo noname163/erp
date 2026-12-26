@@ -129,6 +129,26 @@ public class StoreDriverService {
         return identity != null && identity.employee().equals(employee.toString()) ? identity : null;
     }
 
+    @Transactional(readOnly = true)
+    public OwnProfile profile(String company, Long employee, Long subject) {
+        StoreDriverAuditScope.requireActive();
+        verifyScope();
+        if (!companyCode.equals(company)) return null;
+        Account account = accounts.findDriverCandidateById(subject).orElse(null);
+        var identity = toDriverIdentity(account);
+        if (identity == null || !identity.employee().equals(employee.toString())) return null;
+        var profile = account.getUserProfile();
+        String name = java.util.stream.Stream.of(profile.getLastName(), profile.getFirstName())
+                .filter(java.util.Objects::nonNull).map(String::strip).filter(part -> !part.isEmpty())
+                .collect(java.util.stream.Collectors.joining(" "));
+        String username = account.getStoreUsername() == null ? account.getEmail() : account.getStoreUsername();
+        return new OwnProfile(identity, username, name, profile.getPhoneNumber(), account.getEmail());
+    }
+
+    record OwnProfile(Identity identity, String username, String name, String phone, String email) {
+        @Override public String toString() { return "DriverOwnProfile[redacted]"; }
+    }
+
     public record Candidate(Identity identity, String displayName) {}
 
     @Transactional(readOnly = true)
