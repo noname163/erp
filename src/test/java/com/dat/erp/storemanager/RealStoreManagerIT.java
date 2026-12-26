@@ -21,7 +21,7 @@ class RealStoreManagerIT {
     static final String LOOKUP="fixture-lookup-exclusive-private-token";
     @Autowired TestRestTemplate http;
     @org.springframework.test.context.bean.override.mockito.MockitoBean
-    org.springframework.mail.javamail.JavaMailSender mail;
+    org.springframework.mail.javamail.JavaMailSenderImpl mail;
     @org.springframework.boot.test.web.server.LocalServerPort int port;
     @DynamicPropertySource
     static void configure(DynamicPropertyRegistry config) throws Exception {
@@ -36,6 +36,7 @@ class RealStoreManagerIT {
         config.add("app.store-customer-identity.enabled",()->true);
         config.add("ERP_HR_STORE_SHARED_TOKEN",()->"fixture-customer-exclusive-private-token");
         config.add("spring.mail.host",()->"127.0.0.1");
+        config.add("management.health.mail.enabled",()->false);
         config.add("app.store-credentials.enabled",()->true);
         config.add("app.store-credentials.origin",()->"https://store.test");
         config.add("app.store-credentials.from",()->"sender@example.test");
