@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.verifyNoInteractions;
 
 import java.io.ByteArrayInputStream;
@@ -116,12 +117,17 @@ class StoreDriverHttpTest {
     @Test
     void provisionsAndListsUsernameWithoutEmailWithinDriverScope() throws Exception {
         String username = "fixture-driver-slug";
-        var created = success(post("/create", Map.of("username",username,"firstName","Lan","lastName","Nguyen",
-                "phone","0901234567","password",PASSWORD), DRIVER_TOKEN));
+        var create = Map.of("username",username,"company",COMPANY,"firstName","Lan","lastName","Nguyen",
+                "phone","0901234567","password",PASSWORD);
+        var outsideTenant = new HashMap<>(create);
+        outsideTenant.put("company",OTHER_COMPANY);
+        assertEquals(HttpStatus.BAD_REQUEST,post("/create",outsideTenant,DRIVER_TOKEN).getStatusCode());
+        assertTrue(accounts.findStoreAccountByUsername(username).isEmpty());
+        var created = success(post("/create",create,DRIVER_TOKEN));
         long id = Long.parseLong(created.path("subject").asText());
         assertNull(accounts.findById(id).orElseThrow().getEmail());
-        assertEquals(created, success(post("/authenticate", Map.of("username",username,"password",PASSWORD), DRIVER_TOKEN)));
-        var query = Map.of("term",username,"after",0);
+        assertEquals(created, success(post("/authenticate", Map.of("username",username,"company",COMPANY,"password",PASSWORD), DRIVER_TOKEN)));
+        var query = Map.of("company",COMPANY,"term",username,"after",0);
         var listed = success(post("/list",query,DRIVER_TOKEN));
         assertEquals(COMPANY,listed.path("company").asText());
         assertEquals(username,listed.path("drivers").get(0).path("username").asText());

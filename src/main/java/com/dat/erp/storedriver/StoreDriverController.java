@@ -35,8 +35,8 @@ public class StoreDriverController {
     private static final Pattern PHONE = Pattern.compile("^\\+?[0-9\\- ]{7,20}$");
     private static final Pattern CODE = Pattern.compile("[A-Za-z0-9_-]{1,100}");
     private static final Pattern USERNAME = Pattern.compile("[a-z0-9][a-z0-9._+\\-]{2,99}");
-    private static final Set<String> CREATE_FIELDS = Set.of("username", "email", "firstName", "lastName", "phone", "password", "gender");
-    private static final Set<String> AUTH_FIELDS = Set.of("username", "email", "password");
+    private static final Set<String> CREATE_FIELDS = Set.of("username", "company", "email", "firstName", "lastName", "phone", "password", "gender");
+    private static final Set<String> AUTH_FIELDS = Set.of("username", "company", "email", "password");
     private static final Set<String> VALIDATE_FIELDS = Set.of("company", "employee", "subject");
 
     private final StoreDriverService service;
@@ -51,7 +51,8 @@ public class StoreDriverController {
         String email = canonicalEmail(body);
         String username = username(body);
         if ((body.has("username") && username == null) || (body.has("email") && email == null)
-                || (username == null && email == null)) return invalid();
+                || (username == null && (email == null || body.has("company")))
+                || (username != null && !service.permitsCompany(body.path("company").textValue()))) return invalid();
         String firstName = stripped(body, "firstName", 100);
         String lastName = stripped(body, "lastName", 100);
         String phone = stripped(body, "phone", 21);
@@ -85,7 +86,11 @@ public class StoreDriverController {
         String email = canonicalEmail(body);
         String username = username(body);
         String password = password(body, false);
-        if ((email == null) == (username == null) || password == null || body.size() != 2) return invalid();
+        if ((email == null) == (username == null) || password == null
+                || (username == null && body.size() != 2)
+                || (username != null && (body.size() != 3 || !service.permitsCompany(body.path("company").textValue())))) {
+            return invalid();
+        }
         return StoreDriverAuditScope.call(() -> {
             try {
                 var identity = username == null ? service.authenticate(email, password)
@@ -110,7 +115,8 @@ public class StoreDriverController {
 
     @PostMapping("/list")
     ResponseEntity<?> list(@RequestBody JsonNode body) {
-        if (!allowedFields(body, Set.of("term", "after")) || !body.path("term").isTextual()
+        if (!allowedFields(body, Set.of("company", "term", "after")) || !service.permitsCompany(body.path("company").textValue())
+                || !body.path("term").isTextual()
                 || !body.path("after").isIntegralNumber() || !body.path("after").canConvertToLong()
                 || body.path("after").asLong() < 0) return invalid();
         String term = body.path("term").asText();

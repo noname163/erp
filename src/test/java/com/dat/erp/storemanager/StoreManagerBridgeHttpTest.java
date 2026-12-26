@@ -102,6 +102,12 @@ class StoreManagerBridgeHttpTest {
                 "tripId",17,"accountId",account.getId(),"profileId",profile.getId()),headers);
         String base="/internal/v1/store-managers/";
         assertEquals(200,http.postForEntity(base+"authenticate",login,String.class).getStatusCode().value());
+        var boundLogin = new HttpEntity<>(Map.of("company","test-company","installation","test-store",
+                "accountId",account.getId(),"profileId",profile.getId(),"password","fixture password"),headers);
+        assertEquals(200,http.postForEntity(base+"authenticate",boundLogin,String.class).getStatusCode().value());
+        var wrongEmployee = new HttpEntity<>(Map.of("company","test-company","installation","test-store",
+                "accountId",account.getId(),"profileId",profile.getId()+1,"password","fixture password"),headers);
+        assertEquals(403,http.postForEntity(base+"authenticate",wrongEmployee,String.class).getStatusCode().value());
         assertEquals(200,http.postForEntity(base+"validate",check,String.class).getStatusCode().value());
         if (POSTGRES) {
             db.update("insert into store_manager_grant_event values(?,?,?,?,?,?,?,?,?,default)",
@@ -109,6 +115,7 @@ class StoreManagerBridgeHttpTest {
         } else db.update("update store_manager_current_grant set active=false where trip_id=17");
         assertEquals(403,http.postForEntity(base+"validate",check,String.class).getStatusCode().value());
         assertEquals(403,http.postForEntity(base+"authenticate",login,String.class).getStatusCode().value());
+        assertEquals(403,http.postForEntity(base+"authenticate",boundLogin,String.class).getStatusCode().value());
         // The account is an ordinary employee until HR changes its DB role.
         HttpHeaders admin=new HttpHeaders();
         admin.setBearerAuth(jwt.generateToken(account.getEmail(),account.getCode()));

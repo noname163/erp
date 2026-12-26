@@ -58,6 +58,10 @@ public class StoreDriverService {
         this.employeeRoleCode = employeeRoleCode;
     }
 
+    boolean permitsCompany(String company) {
+        return companyCode.equals(company);
+    }
+
     @Transactional
     public Identity create(String email, String firstName, String lastName, String phone, String password) {
         return createAccount(null, email, firstName, lastName, phone, password);
