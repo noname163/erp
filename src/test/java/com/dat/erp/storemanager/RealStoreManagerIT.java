@@ -182,6 +182,16 @@ class RealStoreManagerIT {
                     account_id,profile_id,admin_account_id,reason) VALUES (?,?,900001,1,true,?,?,?,'second fixture grant')
                 """, "test-company", "test-store", account.getId(), profile.getId(), account.getId());
         probe("granted");
+        var buyer = store.queryForObject("SELECT id FROM customer_portal_registration WHERE username='fixture-new-buyer'",
+                java.util.UUID.class);
+        store.update("UPDATE customer_portal_registration SET status='APPROVED' WHERE id=?", buyer);
+        store.update("""
+                INSERT INTO customer_portal_account(id, username, role, customer_id, enabled, hr_binding_id)
+                VALUES (?, 'fixture-new-buyer', 'CUSTOMER', 1, true, ?)
+                """, buyer, buyer);
+        db.update("UPDATE account SET store_username='fixture-driver' WHERE id=?", driver.getId());
+        store.update("INSERT INTO portal_username_claim(username,owner_id,kind) VALUES (?,?,'DRIVER')",
+                "fixture-driver", java.util.UUID.randomUUID());
         assertEquals(0, new ProcessBuilder("python3", "src/test/fixtures/real_manager.py", "credentials",
                 spool.toAbsolutePath().toString()).inheritIO().start().waitFor());
         assertEquals(3L, db.queryForObject("SELECT count(*) FROM store_credential_state WHERE verified_email IS NOT NULL", Long.class));

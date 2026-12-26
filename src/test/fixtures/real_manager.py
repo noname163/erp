@@ -84,15 +84,15 @@ if sys.argv[1] == 'credentials':
     spool = Path(sys.argv[2])
     call('/auth/recovery/request', 202, {'username':'fixture-new-buyer'})
     call('/auth/recovery/request', 202, {'username':'unknown-fixture'})
-    call('/auth/recovery/request', 202, {'username':'driver@example.test'})
-    for username, old, address in (
-        ('fixture-new-buyer', 'disposable fixture password', 'buyer-recovery@example.test'),
-        ('driver@example.test', 'fixture password', 'driver-recovery@example.test'),
-        ('fixture-manager', 'fixture password', 'manager-recovery@example.test'),
+    call('/auth/recovery/request', 202, {'username':'fixture-driver'})
+    for username, old, address, role in (
+        ('fixture-new-buyer', 'disposable fixture password', 'buyer-recovery@example.test', 'CUSTOMER'),
+        ('fixture-driver', 'fixture password', 'driver-recovery@example.test', 'DRIVER'),
+        ('fixture-manager', 'fixture password', 'manager-recovery@example.test', 'MANAGER'),
     ):
         previous = login(username, old)
         original = call('/auth/profile', 200)[1]
-        assert original['canChangePassword'] and not original['emailVerified']
+        assert original['role'] == role and original['canChangePassword'] and not original['emailVerified']
         current = login(username, old)
         change = {'currentPassword':old,'newPassword':'changed fixture password'}
         del headers['X-CSRF-Token']
