@@ -42,6 +42,18 @@ if sys.argv[1]=='manager-offline-driver':
     sys.exit(0)
 session_file = Path('target/real-manager-session')
 if sys.argv[1]=='granted':
+    call('/auth/customer/register',201,{'username':'fixture-new-buyer','password':'disposable fixture password',
+        'confirmation':'disposable fixture password','fullName':'New buyer','phone':'0901234567','deliveryAddress':'Fixture address'})
+    for username,password in [('legacy-buyer@example.test','fixture password'),('fixture-new-buyer','disposable fixture password')]:
+        login=call('/auth/login',200,{'username':username,'password':password})
+        assert login[1]['user']['role']=='CUSTOMER_PENDING'
+        headers.update({'Cookie':login[0]['Set-Cookie'].split(';')[0],'X-CSRF-Token':login[1]['csrfToken']})
+        profile=call('/auth/profile',200)[1]
+        assert (profile['username'],profile['status'],profile['emailVerified'])==(username,'PENDING',False)
+        if username=='fixture-new-buyer': assert profile['email'] is None
+        call('/customer/v1/order-requests',403,{})
+        del headers['Cookie'],headers['X-CSRF-Token']
+    print('PASS legacy and new username logins through Store and HR, optional email and pending order denial')
     planner=call('/auth/login',200,{'username':'fixture-planner','password':'fixture password'})
     headers.update({'Cookie':planner[0]['Set-Cookie'].split(';')[0],'X-CSRF-Token':planner[1]['csrfToken']})
     options=call('/store/driver-planning/search',200,{'term':'Fixture','after':0})[1]['drivers']
@@ -59,6 +71,8 @@ if sys.argv[1]=='granted':
     driver=call('/auth/login',200,{'username':'driver@example.test','password':'fixture password'})
     assert driver[1]['user']['role']=='DRIVER'
     headers.update({'Cookie':driver[0]['Set-Cookie'].split(';')[0],'X-CSRF-Token':driver[1]['csrfToken']})
+    driver_profile=call('/auth/profile',200)[1]
+    assert driver_profile['username']=='driver@example.test' and driver_profile['role']=='DRIVER'
     draft=call('/store/driver-work/stops/1',200)[1]
     assert draft['stop']['status']=='DRAFT'
     product=draft['items'][0]['product_id']
@@ -71,9 +85,14 @@ if sys.argv[1]=='granted':
     del headers['Cookie'],headers['X-CSRF-Token']
     login = call('/auth/login',200,{'username':'manager@example.test','password':'fixture password'})
     assert login[1]['user']['role']=='MANAGER'
-    cookie = login[0]['Set-Cookie'].split(';')[0]
+    alias=call('/auth/login',200,{'username':'fixture-manager','password':'fixture password'})
+    assert alias[1]['user']==login[1]['user']
+    cookie = alias[0]['Set-Cookie'].split(';')[0]
+    headers.update({'Cookie':cookie,'X-CSRF-Token':alias[1]['csrfToken']})
+    profile=call('/auth/profile',200)[1]
+    assert (profile['username'],profile['role'])==('fixture-manager','MANAGER')
     session_file.touch(mode=0o600,exist_ok=False)
-    session_file.write_text(cookie+'\n'+login[1]['csrfToken'])
+    session_file.write_text(cookie+'\n'+alias[1]['csrfToken'])
 cookie,csrf=session_file.read_text().splitlines()
 headers.update({'Cookie':cookie,'X-CSRF-Token':csrf})
 path='/store/manager-work/trips/1/stops'

@@ -127,6 +127,16 @@ class StoreDriverHttpTest {
         long id = Long.parseLong(created.path("subject").asText());
         assertNull(accounts.findById(id).orElseThrow().getEmail());
         assertEquals(created, success(post("/authenticate", Map.of("username",username,"company",COMPANY,"password",PASSWORD), DRIVER_TOKEN)));
+        var profile = post("/profile", validation(created), DRIVER_TOKEN);
+        assertEquals(HttpStatus.OK, profile.getStatusCode());
+        var profileBody = json.readTree(profile.getBody());
+        assertEquals(created, profileBody.path("identity"));
+        assertEquals(username, profileBody.path("username").asText());
+        assertTrue(profileBody.path("email").isNull());
+        var outsideProfile = new HashMap<>(validation(created));
+        outsideProfile.put("company", OTHER_COMPANY);
+        assertEquals(HttpStatus.UNAUTHORIZED, post("/profile", outsideProfile, DRIVER_TOKEN).getStatusCode());
+        assertEquals(HttpStatus.UNAUTHORIZED, post("/profile", validation(created), CUSTOMER_TOKEN).getStatusCode());
         var query = Map.of("company",COMPANY,"term",username,"after",0);
         var listResponse = post("/list",query,DRIVER_TOKEN);
         assertEquals(HttpStatus.OK,listResponse.getStatusCode());
@@ -137,6 +147,7 @@ class StoreDriverHttpTest {
         assertEquals(HttpStatus.UNAUTHORIZED,post("/list",query,CUSTOMER_TOKEN).getStatusCode());
         jdbc.update("UPDATE account SET store_driver_enabled=false WHERE id=?",id);
         assertEquals(HttpStatus.UNAUTHORIZED,post("/validate",validation(created),DRIVER_TOKEN).getStatusCode());
+        assertEquals(HttpStatus.UNAUTHORIZED, post("/profile", validation(created), DRIVER_TOKEN).getStatusCode());
         var disabledList = post("/list",query,DRIVER_TOKEN);
         assertEquals(HttpStatus.OK,disabledList.getStatusCode());
         assertFalse(json.readTree(disabledList.getBody()).path("drivers").get(0).path("enabled").asBoolean());

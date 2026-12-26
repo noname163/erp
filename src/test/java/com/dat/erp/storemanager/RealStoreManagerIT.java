@@ -31,6 +31,9 @@ class RealStoreManagerIT {
         config.add("ERP_HR_STORE_DRIVER_DEPARTMENT",()->"dispatch");
         config.add("ERP_HR_STORE_DRIVER_ROLE",()->"driver-employee");
         config.add("ERP_HR_STORE_DRIVER_TOKEN",()->"fixture-driver-exclusive-private-token");
+        config.add("app.store-customer-identity.enabled",()->true);
+        config.add("ERP_HR_STORE_SHARED_TOKEN",()->"fixture-customer-exclusive-private-token");
+        config.add("spring.mail.host",()->"127.0.0.1");
         config.add("app.store-manager.enabled",()->true);
         config.add("app.store-manager.lookup-token",()->LOOKUP);
         config.add("app.store-manager.lookup-port",()->18189);
@@ -79,7 +82,10 @@ class RealStoreManagerIT {
         profile.setIsActive(true);
         profiles.saveAndFlush(profile);
 
-        db.execute(java.nio.file.Files.readString(java.nio.file.Path.of("ops/db/store-manager-grants-v1.sql")));
+        for (String migration : java.util.List.of("store-manager-grants-v1.sql",
+                "store-customer-identity-v1.sql", "store-customer-identity-v2.sql")) {
+            db.execute(java.nio.file.Files.readString(java.nio.file.Path.of("ops/db", migration)));
+        }
         var driverRole=new Role();
         driverRole.setCode("driver-employee"); driverRole.setName("Driver employee");
         driverRole.setType("EMPLOYEE"); driverRole.setIsPublic(true); roles.saveAndFlush(driverRole);
@@ -99,6 +105,18 @@ class RealStoreManagerIT {
                 "jdbc:postgresql://127.0.0.1:55478/store_fixture","postgres","disposable-only"));
         store.update("insert into customer_portal_account(username,password_hash,role,enabled) values(?,?,'OPERATOR',true)",
                 "fixture-planner",new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder().encode("fixture password"));
+        java.util.UUID legacy = java.util.UUID.randomUUID();
+        db.update("INSERT INTO store_customer_identity(binding_id,canonical_email,password_hash) VALUES (?,?,?)",
+                legacy, "legacy-buyer@example.test", new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder(12)
+                        .encode("fixture password"));
+        store.update("""
+                INSERT INTO customer_portal_registration(id,normalized_email,full_name,phone,status)
+                VALUES (?,?,?,?,'PENDING')
+                """, legacy, "legacy-buyer@example.test", "Legacy buyer", "0901234567");
+        store.update("""
+                INSERT INTO portal_manager_username(username,installation,company,account_id,profile_id)
+                VALUES (?,?,?,?,?)
+                """, "fixture-manager", "test-store", "test-company", account.getId(), profile.getId());
         store.update("update bread_delivery set employee_ref=? where id=1",driverProfile.getId().toString());
         store.update("""
                 insert into bread_driver_assignment(stop_id,trip_id,identity_source,company_ref,employee_ref,account_ref,order_id)
@@ -130,6 +148,10 @@ class RealStoreManagerIT {
         request.header("X-Store-Manager-CSRF",csrf);
         assertEquals(200,client.send(request.build(),java.net.http.HttpResponse.BodyHandlers.discarding()).statusCode());
         assertEquals(409,client.send(request.build(),java.net.http.HttpResponse.BodyHandlers.discarding()).statusCode());
+        db.update("""
+                INSERT INTO store_manager_grant_event(company_code,installation,trip_id,version,active,
+                    account_id,profile_id,admin_account_id,reason) VALUES (?,?,900001,1,true,?,?,?,'second fixture grant')
+                """, "test-company", "test-store", account.getId(), profile.getId(), account.getId());
         probe("granted");
         var revoke=Map.of("version",1,"active",false,"accountId",account.getId(),"profileId",profile.getId(),"reason","retired");
         request.PUT(java.net.http.HttpRequest.BodyPublishers.ofString(new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(revoke)));
@@ -140,7 +162,7 @@ class RealStoreManagerIT {
         assertEquals(0,store.queryForObject("select count(*) from customer_debt",Integer.class));
         probe("revoked");
         probe("manager-offline-driver");
-        assertEquals(2,db.queryForObject("select count(*) from store_manager_grant_event",Integer.class));
+        assertEquals(3,db.queryForObject("select count(*) from store_manager_grant_event",Integer.class));
     }
 
     private void probe(String state) throws Exception {

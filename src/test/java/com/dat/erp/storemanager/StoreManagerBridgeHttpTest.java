@@ -109,6 +109,14 @@ class StoreManagerBridgeHttpTest {
                 "accountId",account.getId(),"profileId",profile.getId()+1,"password","fixture password"),headers);
         assertEquals(403,http.postForEntity(base+"authenticate",wrongEmployee,String.class).getStatusCode().value());
         assertEquals(200,http.postForEntity(base+"validate",check,String.class).getStatusCode().value());
+        var profileRequest = new HttpEntity<>(Map.of("company", "test-company", "installation", "test-store",
+                "accountId", account.getId(), "profileId", profile.getId()), headers);
+        var ownProfile = http.postForEntity(base+"profile", profileRequest, com.fasterxml.jackson.databind.JsonNode.class);
+        assertEquals(200, ownProfile.getStatusCode().value());
+        assertEquals(account.getEmail(), ownProfile.getBody().path("email").asText());
+        var wrongProfile = new HttpEntity<>(Map.of("company", "test-company", "installation", "test-store",
+                "accountId", account.getId(), "profileId", profile.getId()+1), headers);
+        assertEquals(403, http.postForEntity(base+"profile", wrongProfile, String.class).getStatusCode().value());
         if (POSTGRES) {
             db.update("insert into store_manager_grant_event values(?,?,?,?,?,?,?,?,?,default)",
                     "test-company","test-store",17,2,false,account.getId(),profile.getId(),account.getId(),"setup revoke");
@@ -116,6 +124,7 @@ class StoreManagerBridgeHttpTest {
         assertEquals(403,http.postForEntity(base+"validate",check,String.class).getStatusCode().value());
         assertEquals(403,http.postForEntity(base+"authenticate",login,String.class).getStatusCode().value());
         assertEquals(403,http.postForEntity(base+"authenticate",boundLogin,String.class).getStatusCode().value());
+        assertEquals(403, http.postForEntity(base+"profile", profileRequest, String.class).getStatusCode().value());
         // The account is an ordinary employee until HR changes its DB role.
         HttpHeaders admin=new HttpHeaders();
         admin.setBearerAuth(jwt.generateToken(account.getEmail(),account.getCode()));
