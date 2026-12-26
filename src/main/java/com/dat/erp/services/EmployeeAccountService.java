@@ -14,6 +14,8 @@ public interface EmployeeAccountService {
     /** Internal scoped provisioning only; never exposed through the HR public controller. */
     UserProfile createStoreDriver(CreateEmployeeRequest request, String companyCode, Role role, String password);
 
+    UserProfile createStoreDriver(CreateEmployeeRequest request, String companyCode, Role role, String password, String username);
+
     PaginationResponse<EmployeeListItem> getEmployees(EmployeeListRequest request);
 }
 

@@ -25,12 +25,16 @@ import lombok.ToString;
 @AllArgsConstructor
 @Builder
 @EqualsAndHashCode(onlyExplicitlyIncluded = true, callSuper = true)
-@ToString(exclude = {"userProfile", "email", "passwordHash"})
+@ToString(exclude = {"userProfile", "email", "storeUsername", "passwordHash"})
 @Entity
 @Table(name = "account")
 public class Account extends BaseAuditableEntity {
-    @Column(nullable = false, unique = true)
+    @Column(unique = true)
     private String email;
+
+    @JsonIgnore
+    @Column(name = "store_username", length = 100)
+    private String storeUsername;
 
     @Column(name = "password_hash", nullable = false)
     private String passwordHash;

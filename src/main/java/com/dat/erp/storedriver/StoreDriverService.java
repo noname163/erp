@@ -60,6 +60,11 @@ public class StoreDriverService {
 
     @Transactional
     public Identity create(String email, String firstName, String lastName, String phone, String password) {
+        return createAccount(null, email, firstName, lastName, phone, password);
+    }
+
+    @Transactional
+    public Identity createAccount(String username, String email, String firstName, String lastName, String phone, String password) {
         StoreDriverAuditScope.requireActive();
         // Serialize requests for the configured tenant so simultaneous create retries
         // cannot both allocate employee records. Unique account.email is a second guard.
@@ -71,7 +76,8 @@ public class StoreDriverService {
                 || department.getStatus() != CommonStatus.ACTIVATE) {
             throw new Unavailable();
         }
-        if (!accounts.findDriverCandidatesByEmail(email).isEmpty()) throw new Conflict();
+        if ((email != null && !accounts.findDriverCandidatesByEmail(email).isEmpty())
+                || (username != null && accounts.findStoreAccountByUsername(username).isPresent())) throw new Conflict();
         CreateEmployeeRequest request = new CreateEmployeeRequest();
         request.setEmail(email);
         request.setFirstName(firstName);
@@ -79,7 +85,8 @@ public class StoreDriverService {
         request.setPhone(phone);
         request.setDepartmentCode(departmentCode);
         request.setRoleCode(employeeRoleCode);
-        UserProfile profile = employees.createStoreDriver(request, companyCode, role, password);
+        UserProfile profile = username == null ? employees.createStoreDriver(request, companyCode, role, password)
+                : employees.createStoreDriver(request, companyCode, role, password, username);
         Account account = profile.getAccount();
         Identity identity = toDriverIdentity(account);
         if (identity == null || !account.isStoreDriverOnly()) throw new Unavailable();
@@ -91,7 +98,18 @@ public class StoreDriverService {
         StoreDriverAuditScope.requireActive();
         verifyScope();
         List<Account> candidates = accounts.findDriverCandidatesByEmail(email);
-        Account account = candidates.size() == 1 ? candidates.get(0) : null;
+        Account account = candidates.size() == 1 && candidates.get(0).getStoreUsername() == null ? candidates.get(0) : null;
+        return verifyPassword(account, password);
+    }
+
+    @Transactional(readOnly = true)
+    public Identity authenticateUsername(String username, String password) {
+        StoreDriverAuditScope.requireActive();
+        verifyScope();
+        return verifyPassword(accounts.findStoreAccountByUsername(username).orElse(null), password);
+    }
+
+    private Identity verifyPassword(Account account, String password) {
         String storedHash = StoreDriverPassword.forDriverAuthentication(account);
         boolean passwordMatches = encoder.matches(password, storedHash == null ? dummyHash : storedHash);
         Identity identity = toDriverIdentity(account);
@@ -155,6 +173,28 @@ public class StoreDriverService {
         return new SearchPage(companyCode,results,ids.size()==10 ? ids.get(9) : 0);
     }
 
+    record DriverRow(String profileId, String displayName, String employeeNumber, String username,
+                     String phone, String email, boolean enabled) {}
+    record DriverPage(String company, List<DriverRow> drivers, long next) {}
+
+    @Transactional(readOnly = true)
+    public DriverPage list(String term, long after) {
+        StoreDriverAuditScope.requireActive();
+        verifyScope();
+        var matches = accounts.listStoreDriverAccounts(companyCode, departmentCode, employeeRoleCode,
+                term.toLowerCase(java.util.Locale.ROOT), after, org.springframework.data.domain.PageRequest.of(0, 11));
+        var rows = matches.stream().limit(10).map(account -> {
+            var profile = account.getUserProfile();
+            String displayName = java.util.stream.Stream.of(profile.getLastName(), profile.getFirstName())
+                    .filter(java.util.Objects::nonNull).map(String::strip).filter(name -> !name.isEmpty())
+                    .collect(java.util.stream.Collectors.joining(" "));
+            String username = account.getStoreUsername() == null ? account.getEmail() : account.getStoreUsername();
+            return new DriverRow(profile.getId().toString(), displayName, profile.getEmployeeNumber(), username,
+                    profile.getPhoneNumber(), account.getEmail(), toDriverIdentity(account) != null);
+        }).toList();
+        return new DriverPage(companyCode, rows, matches.size() > 10 ? matches.get(9).getUserProfile().getId() : 0);
+    }
+
     private void verifyScope() {
         requireCompany(companies.findByCode(companyCode).orElse(null));
         configuredEmployeeRole();
@@ -190,8 +230,10 @@ public class StoreDriverService {
                 || !companyCode.equals(profile.getCompanyCode()) || profile.getAccount() == null
                 || !account.getId().equals(profile.getAccount().getId())
                 || !Boolean.TRUE.equals(profile.getIsActive()) || !Boolean.FALSE.equals(profile.getIsDeleted())
-                || (profile.getDepartment() != null
-                    && !companyCode.equals(profile.getDepartment().getCompanyCode()))) return null;
+                || profile.getDepartment() == null || !companyCode.equals(profile.getDepartment().getCompanyCode())
+                || !departmentCode.equals(profile.getDepartment().getCode())
+                || !Boolean.FALSE.equals(profile.getDepartment().getIsDeleted())
+                || profile.getDepartment().getStatus() != CommonStatus.ACTIVATE) return null;
         return new Identity("ERP_HR", companyCode, profile.getId().toString(), account.getId().toString(), "DRIVER");
     }
 

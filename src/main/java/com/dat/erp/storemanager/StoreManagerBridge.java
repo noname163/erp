@@ -31,7 +31,9 @@ class StoreManagerBridge {
         this.tenant=tenant; this.installation=installation;
     }
 
-    record Login(String installation,String company,String email,String password) {}
+    record Login(String installation,String company,String email,Long accountId,Long profileId,String password) {
+        @Override public String toString() { return "StoreManagerLogin[redacted]"; }
+    }
     record Check(String installation,String company,long accountId,long profileId,long tripId) {}
     record Result(String installation,String company,long accountId,long profileId) {}
 
@@ -47,9 +49,18 @@ class StoreManagerBridge {
     @Transactional(readOnly=true)
     Result authenticate(@RequestBody Login body) {
         scope(body.installation(),body.company());
-        if (body.email()==null || body.password()==null || body.password().isEmpty()) throw denied();
-        List<Account> candidates=accounts.findDriverCandidatesByEmail(body.email().strip().toLowerCase(Locale.ROOT))
-                .stream().filter(a->StoreManagerEligibility.managerIdentity(a,tenant)).toList();
+        if (body.password()==null || body.password().isEmpty()) throw denied();
+        List<Account> candidates;
+        if (body.email()!=null && body.accountId()==null && body.profileId()==null) {
+            candidates=accounts.findDriverCandidatesByEmail(body.email().strip().toLowerCase(Locale.ROOT));
+        } else if (body.email()==null && body.accountId()!=null && body.accountId()>0
+                && body.profileId()!=null && body.profileId()>0) {
+            candidates=accounts.findDriverCandidateById(body.accountId()).stream()
+                    .filter(a->a.getUserProfile()!=null && body.profileId().equals(a.getUserProfile().getId())).toList();
+        } else {
+            throw denied();
+        }
+        candidates=candidates.stream().filter(a->StoreManagerEligibility.managerIdentity(a,tenant)).toList();
         if (candidates.size()!=1) throw denied();
         var a=candidates.get(0);
         long profile=a.getUserProfile().getId();
