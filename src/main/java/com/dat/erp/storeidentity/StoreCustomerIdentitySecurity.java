@@ -66,7 +66,8 @@ public class StoreCustomerIdentitySecurity {
             }
             response.setHeader("Cache-Control", "no-store");
             if (!enabled || !"POST".equals(request.getMethod())
-                    || !(path.equals(BASE + "/register") || path.equals(BASE + "/authenticate"))) {
+                    || !(path.equals(BASE + "/register") || path.equals(BASE + "/authenticate")
+                    || path.equals(BASE + "/validate"))) {
                 response.setStatus(HttpServletResponse.SC_NOT_FOUND);
                 return;
             }

@@ -3,6 +3,7 @@ package com.dat.erp.storeidentity;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
@@ -31,14 +32,15 @@ import io.swagger.v3.oas.annotations.Hidden;
 public class StoreCustomerIdentityController {
     private static final Pattern EMAIL = Pattern.compile(
             "[A-Za-z0-9!#$%&'*+/=?^`{|}~_-]+(?:\\.[A-Za-z0-9!#$%&'*+/=?^`{|}~_-]+)*@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+");
+    private static final Pattern USERNAME = Pattern.compile("[a-z0-9][a-z0-9._+\\-]{2,99}");
     private static final Pattern UUID_SHAPE = Pattern.compile(
             "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
     private static final String LOOKUP = """
-            SELECT canonical_email, password_hash, active FROM store_customer_identity WHERE binding_id = ?
+            SELECT canonical_username, canonical_email, password_hash, active FROM store_customer_identity WHERE binding_id = ?
             """;
     private static final String INSERT = """
-            INSERT INTO store_customer_identity (binding_id, canonical_email, password_hash, active)
-            VALUES (?, ?, ?, true) ON CONFLICT DO NOTHING
+            INSERT INTO store_customer_identity (binding_id, canonical_username, canonical_email, password_hash, active)
+            VALUES (?, ?, ?, ?, true) ON CONFLICT DO NOTHING
             """;
 
     private final JdbcTemplate jdbc;
@@ -56,7 +58,7 @@ public class StoreCustomerIdentityController {
         try {
             Account existing = find(credential.bindingId());
             if (existing != null) return registrationRetry(credential, existing);
-            int inserted = jdbc.update(INSERT, credential.bindingId(), credential.email(),
+            int inserted = jdbc.update(INSERT, credential.bindingId(), credential.username(), credential.email(),
                     encoder.encode(credential.password()));
             if (inserted == 1) return success(credential);
             // At the default READ COMMITTED isolation level, the losing insert waits on either unique
@@ -75,10 +77,26 @@ public class StoreCustomerIdentityController {
             Account existing = find(credential.bindingId());
             boolean passwordMatches = encoder.matches(credential.password(),
                     existing == null ? dummyHash : existing.hash());
-            if (passwordMatches && existing != null && existing.active() && existing.email().equals(credential.email())) {
+            if (passwordMatches && existing != null && existing.active() && existing.username().equals(credential.username())) {
                 return success(credential);
             }
             return error(HttpStatus.UNAUTHORIZED, "INVALID_CREDENTIALS");
+        } catch (DataAccessException ex) {
+            return error(HttpStatus.SERVICE_UNAVAILABLE, "IDENTITY_UNAVAILABLE");
+        }
+    }
+
+    @PostMapping("/validate")
+    ResponseEntity<?> validateBinding(@RequestBody BindingRequest request) {
+        if (request == null || request.bindingId() == null || request.username() == null
+                || !UUID_SHAPE.matcher(request.bindingId()).matches()) {
+            return error(HttpStatus.BAD_REQUEST, "INVALID_REQUEST");
+        }
+        try {
+            UUID id = UUID.fromString(request.bindingId());
+            Account account = find(id);
+            return account != null && account.active() && account.username().equals(request.username())
+                    ? ResponseEntity.ok(new Binding(id)) : error(HttpStatus.UNAUTHORIZED, "INVALID_CREDENTIALS");
         } catch (DataAccessException ex) {
             return error(HttpStatus.SERVICE_UNAVAILABLE, "IDENTITY_UNAVAILABLE");
         }
@@ -90,30 +108,38 @@ public class StoreCustomerIdentityController {
     }
 
     private Account find(UUID bindingId) {
-        List<Account> rows = jdbc.query(LOOKUP, (row, i) -> new Account(row.getString("canonical_email"),
-                row.getString("password_hash"), row.getBoolean("active")), bindingId);
+        List<Account> rows = jdbc.query(LOOKUP, (row, i) -> new Account(row.getString("canonical_username"),
+                row.getString("canonical_email"), row.getString("password_hash"), row.getBoolean("active")), bindingId);
         return rows.isEmpty() ? null : rows.get(0);
     }
 
     private ResponseEntity<?> registrationRetry(Validated credential, Account existing) {
-        if (existing != null && existing.active() && existing.email().equals(credential.email())
-                && encoder.matches(credential.password(), existing.hash())) {
+        if (existing != null && existing.active() && existing.username().equals(credential.username())
+                && Objects.equals(existing.email(), credential.email()) && encoder.matches(credential.password(), existing.hash())) {
             return success(credential);
         }
         return error(HttpStatus.CONFLICT, "REGISTRATION_CONFLICT");
     }
 
     private static Validated validate(CredentialRequest request, boolean newPassword) {
-        if (request == null || request.bindingId() == null || request.email() == null || request.password() == null
-                || !UUID_SHAPE.matcher(request.bindingId()).matches() || request.email().length() > 254) return null;
-        String email = request.email().strip().toLowerCase(Locale.ROOT);
-        if (!EMAIL.matcher(email).matches() || email.indexOf('@') > 64) return null;
+        if (request == null || request.bindingId() == null || request.password() == null
+                || !UUID_SHAPE.matcher(request.bindingId()).matches()) return null;
+        String email = request.email();
+        if (email != null) {
+            if (email.length() > 254) return null;
+            email = email.strip().toLowerCase(Locale.ROOT);
+            if (!EMAIL.matcher(email).matches() || email.indexOf('@') > 64) return null;
+        }
+        String username = request.username();
+        boolean legacy = username == null;
+        if (legacy) username = email;
+        if (username == null || (!legacy && !USERNAME.matcher(username).matches())) return null;
         String password = request.password();
         if (password.isBlank() || password.length() > 72 || password.indexOf(0) >= 0
                 || !StandardCharsets.UTF_8.newEncoder().canEncode(password)
                 || password.getBytes(StandardCharsets.UTF_8).length > 72
-                || (newPassword && password.codePointCount(0, password.length()) < 12)) return null;
-        return new Validated(UUID.fromString(request.bindingId()), email, password);
+                || (newPassword && password.codePointCount(0, password.length()) < (legacy ? 12 : 8))) return null;
+        return new Validated(UUID.fromString(request.bindingId()), username, email, password);
     }
 
     private static ResponseEntity<?> success(Validated identity) {
@@ -124,16 +150,17 @@ public class StoreCustomerIdentityController {
         return ResponseEntity.status(status).body(new ErrorBody(code));
     }
 
-    public record CredentialRequest(String bindingId, String email,
+    public record CredentialRequest(String bindingId, String username, String email,
             @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) String password) {
         @Override public String toString() { return "CredentialRequest[redacted]"; }
     }
-    private record Validated(UUID bindingId, String email, String password) {
+    private record Validated(UUID bindingId, String username, String email, String password) {
         @Override public String toString() { return "Validated[redacted]"; }
     }
-    private record Account(String email, String hash, boolean active) {
+    private record Account(String username, String email, String hash, boolean active) {
         @Override public String toString() { return "Account[redacted]"; }
     }
+    public record BindingRequest(String bindingId, String username) {}
     public record Binding(UUID bindingId) {}
     public record ErrorBody(String code) {}
 }
