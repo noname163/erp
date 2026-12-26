@@ -57,22 +57,34 @@ if sys.argv[1] == 'refresh-session':
     session_file.write_text(new['Cookie'] + '\n' + new['X-CSRF-Token'])
     sys.exit(0)
 
-if sys.argv[1] == 'credentials':
+def check_mail(spool, address, purpose):
     import time
+    file = spool / address
+    for _ in range(50):
+        if file.exists():
+            text = file.read_text()
+            if text.startswith('https://store.test/login?' + purpose + '#'):
+                return text.splitlines()[0].split('#', 1)[1]
+        time.sleep(.1)
+    raise AssertionError('Expected fixture message was missing')
+
+if sys.argv[1] in ('negative-issue', 'negative-consume'):
     spool = Path(sys.argv[2])
+    if sys.argv[1] == 'negative-issue':
+        (spool / 'buyer-recovery@example.test').unlink(missing_ok=True)
+        call('/auth/recovery/request', 202, {'username':'fixture-new-buyer'})
+        check_mail(spool, 'buyer-recovery@example.test', 'reset')
+    else:
+        reset = check_mail(spool, 'buyer-recovery@example.test', 'reset')
+        call('/auth/recovery/reset', 400, {'token':reset,'newPassword':'rejected fixture password'})
+        print('PASS reset denied for', sys.argv[3], 'credential')
+    sys.exit(0)
 
-    def check_mail(address, purpose):
-        file = spool / address
-        for _ in range(50):
-            if file.exists():
-                text = file.read_text()
-                if text.startswith('https://store.test/login?' + purpose + '#'):
-                    return text.splitlines()[0].split('#', 1)[1]
-            time.sleep(.1)
-        raise AssertionError('Expected fixture message was missing')
-
+if sys.argv[1] == 'credentials':
+    spool = Path(sys.argv[2])
     call('/auth/recovery/request', 202, {'username':'fixture-new-buyer'})
     call('/auth/recovery/request', 202, {'username':'unknown-fixture'})
+    call('/auth/recovery/request', 202, {'username':'driver@example.test'})
     for username, old, address in (
         ('fixture-new-buyer', 'disposable fixture password', 'buyer-recovery@example.test'),
         ('driver@example.test', 'fixture password', 'driver-recovery@example.test'),
@@ -93,7 +105,7 @@ if sys.argv[1] == 'credentials':
         login(username, old, 401)
         active = login(username, change['newPassword'])
         call('/auth/profile/email', 202, {'email':address,'currentPassword':change['newPassword']})
-        verify = check_mail(address, 'verify')
+        verify = check_mail(spool, address, 'verify')
         # A verification token cannot be used as a reset token or in another signed-in account.
         call('/auth/recovery/reset', 400, {'token':verify,'newPassword':'replacement fixture password'})
         login('fixture-planner', 'fixture password')
@@ -105,8 +117,24 @@ if sys.argv[1] == 'credentials':
         profile = call('/auth/profile', 200)[1]
         assert profile['emailVerified'] and profile['email'] == address
         call('/auth/recovery/request', 202, {'username':username})
-        reset = check_mail(address, 'reset')
-        call('/auth/recovery/reset', 204, {'token':reset,'newPassword':'replacement fixture password'})
+        reset = check_mail(spool, address, 'reset')
+        if original['role'] == 'DRIVER':
+            from concurrent.futures import ThreadPoolExecutor
+
+            def compete(_):
+                data = json.dumps({'token':reset,'newPassword':'replacement fixture password'}).encode()
+                req = urllib.request.Request(base + '/auth/recovery/reset', headers=headers, data=data)
+                try:
+                    response = opener.open(req, timeout=8)
+                except urllib.error.HTTPError as error:
+                    response = error
+                with response:
+                    return response.status
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                assert sorted(pool.map(compete, range(2))) == [204, 400]
+        else:
+            call('/auth/recovery/reset', 204, {'token':reset,'newPassword':'replacement fixture password'})
         call('/auth/session', 401)
         call('/auth/recovery/reset', 400, {'token':reset,'newPassword':'replacement fixture password'})
         login(username, change['newPassword'], 401)
@@ -114,7 +142,7 @@ if sys.argv[1] == 'credentials':
         print('PASS HR credentials, CSRF, ownership, email delivery, replay and session reset', original['role'])
     login('manager@example.test', 'replacement fixture password')
     login('legacy-buyer@example.test', 'fixture password')
-    assert not (spool / 'fixture-new-buyer').exists()
+    assert not (spool / 'driver@example.test').exists()
     sys.exit(0)
 if sys.argv[1]=='granted':
     call('/auth/customer/register',201,{'username':'fixture-new-buyer','password':'disposable fixture password',

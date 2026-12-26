@@ -185,6 +185,17 @@ class RealStoreManagerIT {
         assertEquals(0, new ProcessBuilder("python3", "src/test/fixtures/real_manager.py", "credentials",
                 spool.toAbsolutePath().toString()).inheritIO().start().waitFor());
         assertEquals(3L, db.queryForObject("SELECT count(*) FROM store_credential_state WHERE verified_email IS NOT NULL", Long.class));
+        denyCrossScopeCredentials(port, account.getId(), profile.getId());
+        assertEquals(0, new ProcessBuilder("python3", "src/test/fixtures/real_manager.py", "negative-issue",
+                spool.toAbsolutePath().toString(), "expired").inheritIO().start().waitFor());
+        db.update("UPDATE store_credential_token SET expires_at=now() - interval '1 second' WHERE purpose='RESET'");
+        assertEquals(0, new ProcessBuilder("python3", "src/test/fixtures/real_manager.py", "negative-consume",
+                spool.toAbsolutePath().toString(), "expired").inheritIO().start().waitFor());
+        assertEquals(0, new ProcessBuilder("python3", "src/test/fixtures/real_manager.py", "negative-issue",
+                spool.toAbsolutePath().toString(), "disabled").inheritIO().start().waitFor());
+        db.update("UPDATE store_customer_identity SET active=false WHERE canonical_username='fixture-new-buyer'");
+        assertEquals(0, new ProcessBuilder("python3", "src/test/fixtures/real_manager.py", "negative-consume",
+                spool.toAbsolutePath().toString(), "disabled").inheritIO().start().waitFor());
         assertEquals(0L, db.queryForObject("SELECT count(*) FROM store_credential_token WHERE octet_length(digest) <> 32", Long.class));
         org.junit.jupiter.api.Assertions.assertTrue(CryptoUtils.verifyHash("fixture password",
                 db.queryForObject("SELECT password_hash FROM account WHERE id=?", String.class, account.getId())));
@@ -202,6 +213,23 @@ class RealStoreManagerIT {
         probe("revoked");
         probe("manager-offline-driver");
         assertEquals(3,db.queryForObject("select count(*) from store_manager_grant_event",Integer.class));
+    }
+
+    private static void denyCrossScopeCredentials(int port, long account, long profile) throws Exception {
+        var http = java.net.http.HttpClient.newHttpClient();
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var scoped = new java.util.HashMap<>(Map.of("action", "status", "company", "test-company",
+                "installation", "test-store", "subject", Long.toString(account), "profile", Long.toString(profile)));
+        var uri = java.net.URI.create("http://127.0.0.1:" + port + "/internal/v1/store-managers/credentials");
+        var wrongBearer = java.net.http.HttpRequest.newBuilder(uri).header("Content-Type", "application/json")
+                .header("Authorization", "Bearer fixture-driver-exclusive-private-token")
+                .POST(java.net.http.HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(scoped))).build();
+        assertEquals(401, http.send(wrongBearer, java.net.http.HttpResponse.BodyHandlers.discarding()).statusCode());
+        scoped.put("company", "different-company");
+        var wrongCompany = java.net.http.HttpRequest.newBuilder(uri).header("Content-Type", "application/json")
+                .header("Authorization", "Bearer " + TOKEN)
+                .POST(java.net.http.HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(scoped))).build();
+        assertEquals(403, http.send(wrongCompany, java.net.http.HttpResponse.BodyHandlers.discarding()).statusCode());
     }
 
     private void probe(String state) throws Exception {
