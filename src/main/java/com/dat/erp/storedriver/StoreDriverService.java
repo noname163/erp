@@ -234,10 +234,11 @@ public class StoreDriverService {
                 || !companyCode.equals(profile.getCompanyCode()) || profile.getAccount() == null
                 || !account.getId().equals(profile.getAccount().getId())
                 || !Boolean.TRUE.equals(profile.getIsActive()) || !Boolean.FALSE.equals(profile.getIsDeleted())
-                || profile.getDepartment() == null || !companyCode.equals(profile.getDepartment().getCompanyCode())
-                || !departmentCode.equals(profile.getDepartment().getCode())
-                || !Boolean.FALSE.equals(profile.getDepartment().getIsDeleted())
-                || profile.getDepartment().getStatus() != CommonStatus.ACTIVATE) return null;
+                || (profile.getDepartment() != null
+                    && !companyCode.equals(profile.getDepartment().getCompanyCode()))) return null;
+        var department = profile.getDepartment();
+        if (account.getStoreUsername() != null && (department == null || !departmentCode.equals(department.getCode())
+                || !Boolean.FALSE.equals(department.getIsDeleted()) || department.getStatus() != CommonStatus.ACTIVATE)) return null;
         return new Identity("ERP_HR", companyCode, profile.getId().toString(), account.getId().toString(), "DRIVER");
     }
 

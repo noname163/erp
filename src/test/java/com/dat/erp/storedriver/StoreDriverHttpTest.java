@@ -128,14 +128,18 @@ class StoreDriverHttpTest {
         assertNull(accounts.findById(id).orElseThrow().getEmail());
         assertEquals(created, success(post("/authenticate", Map.of("username",username,"company",COMPANY,"password",PASSWORD), DRIVER_TOKEN)));
         var query = Map.of("company",COMPANY,"term",username,"after",0);
-        var listed = success(post("/list",query,DRIVER_TOKEN));
+        var listResponse = post("/list",query,DRIVER_TOKEN);
+        assertEquals(HttpStatus.OK,listResponse.getStatusCode());
+        var listed = json.readTree(listResponse.getBody());
         assertEquals(COMPANY,listed.path("company").asText());
         assertEquals(username,listed.path("drivers").get(0).path("username").asText());
         assertFalse(listed.toString().contains(PASSWORD));
         assertEquals(HttpStatus.UNAUTHORIZED,post("/list",query,CUSTOMER_TOKEN).getStatusCode());
         jdbc.update("UPDATE account SET store_driver_enabled=false WHERE id=?",id);
         assertEquals(HttpStatus.UNAUTHORIZED,post("/validate",validation(created),DRIVER_TOKEN).getStatusCode());
-        assertFalse(success(post("/list",query,DRIVER_TOKEN)).path("drivers").get(0).path("enabled").asBoolean());
+        var disabledList = post("/list",query,DRIVER_TOKEN);
+        assertEquals(HttpStatus.OK,disabledList.getStatusCode());
+        assertFalse(json.readTree(disabledList.getBody()).path("drivers").get(0).path("enabled").asBoolean());
     }
 
     @Test
