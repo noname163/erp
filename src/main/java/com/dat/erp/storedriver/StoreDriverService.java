@@ -23,6 +23,8 @@ import com.dat.erp.repositories.customrepositories.CompanyRepository;
 import com.dat.erp.repositories.customrepositories.DepartmentRepository;
 import com.dat.erp.repositories.customrepositories.RoleRepository;
 import com.dat.erp.services.EmployeeAccountService;
+import com.dat.erp.storecredentials.StoreCredentials;
+import com.dat.erp.storecredentials.StoreCredentials.Owner;
 
 @Component
 @ConditionalOnProperty(name = "app.store-driver.enabled", havingValue = "true")
@@ -101,9 +103,7 @@ public class StoreDriverService {
     public Identity authenticate(String email, String password) {
         StoreDriverAuditScope.requireActive();
         verifyScope();
-        List<Account> candidates = accounts.findDriverCandidatesByEmail(email);
-        Account account = candidates.size() == 1 && candidates.get(0).getStoreUsername() == null ? candidates.get(0) : null;
-        return verifyPassword(account, password);
+        return verifyPassword(legacyAccount(email), password);
     }
 
     @Transactional(readOnly = true)
@@ -112,6 +112,58 @@ public class StoreDriverService {
         verifyScope();
         return verifyPassword(accounts.findStoreAccountByUsername(username).orElse(null), password);
     }
+
+    @Transactional(readOnly = true)
+    public Authenticated authenticateSession(String username, String email, String password) {
+        StoreDriverAuditScope.requireActive();
+        verifyScope();
+        Account account = username == null ? legacyAccount(email) : accounts.findStoreAccountByUsername(username).orElse(null);
+        Identity identity = verifyPassword(account, password);
+        return identity == null ? null : new Authenticated(identity, credentialOwner(account, identity));
+    }
+
+    public StoreCredentials.Result credentials(StoreCredentials credentials, StoreCredentials.Request request) {
+        StoreDriverAuditScope.requireActive();
+        return credentials.execute(StoreCredentials.Role.DRIVER, companyCode, request, key -> {
+            verifyScope();
+            if (!companyCode.equals(request.company())) return null;
+            Account account;
+            String employee = request.profile();
+            if (key != null) {
+                var refs = Owner.references(StoreCredentials.Role.DRIVER, companyCode, key);
+                if (refs.length != 2) return null;
+                employee = refs[1];
+                account = accountBySubject(refs[0]);
+            } else if (("forgot".equals(request.action()) || "resolve".equals(request.action())) && request.subject() == null) {
+                String username = request.username();
+                if (username == null || username.length() > 100) return null;
+                account = username.contains("@") ? legacyAccount(username) : accounts.findStoreAccountByUsername(username).orElse(null);
+            } else {
+                account = accountBySubject(request.subject());
+            }
+            Identity identity = toDriverIdentity(account);
+            if (identity == null || ((key != null || request.subject() != null) && !identity.employee().equals(employee))) return null;
+            return credentialOwner(account, identity);
+        });
+    }
+
+    private Account accountBySubject(String subject) {
+        if (subject == null || !subject.matches("[1-9][0-9]{0,18}")) return null;
+        try { return accounts.findDriverCandidateById(Long.valueOf(subject)).orElse(null); }
+        catch (NumberFormatException ignored) { return null; }
+    }
+
+    private Account legacyAccount(String email) {
+        List<Account> candidates = accounts.findDriverCandidatesByEmail(email);
+        return candidates.size() == 1 && candidates.get(0).getStoreUsername() == null ? candidates.get(0) : null;
+    }
+
+    private Owner credentialOwner(Account account, Identity identity) {
+        return new Owner(StoreCredentials.Role.DRIVER, companyCode, identity.subject(), identity.employee(),
+                StoreDriverPassword.effectiveHash(account), account.isStoreDriverOnly());
+    }
+
+    record Authenticated(Identity identity, Owner owner) {}
 
     private Identity verifyPassword(Account account, String password) {
         String storedHash = StoreDriverPassword.forDriverAuthentication(account);

@@ -21,6 +21,9 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.dat.erp.storecredentials.StoreCredentials;
+import com.dat.erp.storecredentials.StoreCredentials.Owner;
+import com.dat.erp.storecredentials.StoreCredentials.Role;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import io.swagger.v3.oas.annotations.Hidden;
 
@@ -44,11 +47,13 @@ public class StoreCustomerIdentityController {
             """;
 
     private final JdbcTemplate jdbc;
+    private final StoreCredentials credentials;
     private final BCryptPasswordEncoder encoder = new BCryptPasswordEncoder(12);
     private final String dummyHash = encoder.encode(UUID.randomUUID().toString());
 
-    StoreCustomerIdentityController(JdbcTemplate jdbc) {
+    StoreCustomerIdentityController(JdbcTemplate jdbc, StoreCredentials credentials) {
         this.jdbc = jdbc;
+        this.credentials = credentials;
     }
 
     @PostMapping("/register")
@@ -78,7 +83,8 @@ public class StoreCustomerIdentityController {
             boolean passwordMatches = encoder.matches(credential.password(),
                     existing == null ? dummyHash : existing.hash());
             if (passwordMatches && existing != null && existing.active() && existing.username().equals(credential.username())) {
-                return success(credential);
+                return credentials.authenticated(new Binding(credential.bindingId()),
+                        customerOwner(credential.bindingId(), existing));
             }
             return error(HttpStatus.UNAUTHORIZED, "INVALID_CREDENTIALS");
         } catch (DataAccessException ex) {
@@ -100,6 +106,37 @@ public class StoreCustomerIdentityController {
         } catch (DataAccessException ex) {
             return error(HttpStatus.SERVICE_UNAVAILABLE, "IDENTITY_UNAVAILABLE");
         }
+    }
+
+    @PostMapping("/credentials")
+    ResponseEntity<?> credentials(@RequestBody StoreCredentials.Request request) {
+        if (!credentials.enabled()) return ResponseEntity.notFound().build();
+        try {
+            return ResponseEntity.ok(credentials.execute(Role.CUSTOMER, "binding", request,
+                    key -> resolveCredentialOwner(request, key)));
+        } catch (DataAccessException ex) {
+            return error(HttpStatus.SERVICE_UNAVAILABLE, "IDENTITY_UNAVAILABLE");
+        }
+    }
+
+    private Owner resolveCredentialOwner(StoreCredentials.Request request, String key) {
+        String subject = request.subject();
+        if (key != null) {
+            var refs = Owner.references(Role.CUSTOMER, "binding", key);
+            if (refs.length != 2) return null;
+            subject = refs[0];
+        }
+        if (subject == null || !UUID_SHAPE.matcher(subject).matches()) return null;
+        UUID id = UUID.fromString(subject);
+        Account account = find(id);
+        if (account == null || !account.active() || (key == null && !account.username().equals(request.username()))) {
+            return null;
+        }
+        return customerOwner(id, account);
+    }
+
+    private static Owner customerOwner(UUID id, Account account) {
+        return new Owner(Role.CUSTOMER, "binding", id.toString(), "-", account.hash(), false);
     }
 
     @ExceptionHandler(HttpMessageNotReadableException.class)

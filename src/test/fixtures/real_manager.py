@@ -19,7 +19,7 @@ def call(path, expected, data=None):
         return r.headers,json.loads(r.read() or b'null')
 # Transparent loopback TCP relay allows stopping only the Manager connection.
 # Request bodies and responses are generated exclusively by the real services.
-if sys.argv[1] in ('granted','revoked'):
+if sys.argv[1] in ('granted','revoked','credentials','refresh-session'):
     import socket, socketserver, threading, select
     class Relay(socketserver.BaseRequestHandler):
         def handle(self):
@@ -41,6 +41,81 @@ if sys.argv[1]=='manager-offline-driver':
     print('PASS driver login fails closed while Manager collision check is offline')
     sys.exit(0)
 session_file = Path('target/real-manager-session')
+
+def login(username, password, expected=200):
+    headers.pop('Cookie', None)
+    headers.pop('X-CSRF-Token', None)
+    response_headers, body = call('/auth/login', expected, {'username':username,'password':password})
+    if expected != 200:
+        return
+    session = {'Cookie':response_headers['Set-Cookie'].split(';')[0], 'X-CSRF-Token':body['csrfToken']}
+    headers.update(session)
+    return session
+
+if sys.argv[1] == 'refresh-session':
+    new = login('fixture-manager', 'replacement fixture password')
+    session_file.write_text(new['Cookie'] + '\n' + new['X-CSRF-Token'])
+    sys.exit(0)
+
+if sys.argv[1] == 'credentials':
+    import time
+    spool = Path(sys.argv[2])
+
+    def check_mail(address, purpose):
+        file = spool / address
+        for _ in range(50):
+            if file.exists():
+                text = file.read_text()
+                if text.startswith('https://store.test/login?' + purpose + '#'):
+                    return text.splitlines()[0].split('#', 1)[1]
+            time.sleep(.1)
+        raise AssertionError('Expected fixture message was missing')
+
+    call('/auth/recovery/request', 202, {'username':'fixture-new-buyer'})
+    call('/auth/recovery/request', 202, {'username':'unknown-fixture'})
+    for username, old, address in (
+        ('fixture-new-buyer', 'disposable fixture password', 'buyer-recovery@example.test'),
+        ('driver@example.test', 'fixture password', 'driver-recovery@example.test'),
+        ('fixture-manager', 'fixture password', 'manager-recovery@example.test'),
+    ):
+        previous = login(username, old)
+        original = call('/auth/profile', 200)[1]
+        assert original['canChangePassword'] and not original['emailVerified']
+        current = login(username, old)
+        change = {'currentPassword':old,'newPassword':'changed fixture password'}
+        del headers['X-CSRF-Token']
+        call('/auth/profile/password', 403, change)
+        headers.update(current)
+        call('/auth/profile/password', 403, dict(change, currentPassword='wrong fixture password'))
+        call('/auth/profile/password', 204, change)
+        headers.update(previous)
+        call('/auth/session', 401)
+        login(username, old, 401)
+        active = login(username, change['newPassword'])
+        call('/auth/profile/email', 202, {'email':address,'currentPassword':change['newPassword']})
+        verify = check_mail(address, 'verify')
+        # A verification token cannot be used as a reset token or in another signed-in account.
+        call('/auth/recovery/reset', 400, {'token':verify,'newPassword':'replacement fixture password'})
+        login('fixture-planner', 'fixture password')
+        call('/auth/profile/email/verify', 400, {'token':verify})
+        headers.update(active)
+        call('/auth/profile/email/verify', 204, {'token':verify})
+        login(username, change['newPassword'])
+        call('/auth/profile/email/verify', 400, {'token':verify})
+        profile = call('/auth/profile', 200)[1]
+        assert profile['emailVerified'] and profile['email'] == address
+        call('/auth/recovery/request', 202, {'username':username})
+        reset = check_mail(address, 'reset')
+        call('/auth/recovery/reset', 204, {'token':reset,'newPassword':'replacement fixture password'})
+        call('/auth/session', 401)
+        call('/auth/recovery/reset', 400, {'token':reset,'newPassword':'replacement fixture password'})
+        login(username, change['newPassword'], 401)
+        login(username, 'replacement fixture password')
+        print('PASS HR credentials, CSRF, ownership, email delivery, replay and session reset', original['role'])
+    login('manager@example.test', 'replacement fixture password')
+    login('legacy-buyer@example.test', 'fixture password')
+    assert not (spool / 'fixture-new-buyer').exists()
+    sys.exit(0)
 if sys.argv[1]=='granted':
     call('/auth/customer/register',201,{'username':'fixture-new-buyer','password':'disposable fixture password',
         'confirmation':'disposable fixture password','fullName':'New buyer','phone':'0901234567','deliveryAddress':'Fixture address'})

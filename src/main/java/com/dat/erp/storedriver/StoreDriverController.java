@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.dat.erp.storecredentials.StoreCredentials;
 import com.fasterxml.jackson.databind.JsonNode;
 
 import io.swagger.v3.oas.annotations.Hidden;
@@ -41,8 +42,11 @@ public class StoreDriverController {
 
     private final StoreDriverService service;
 
-    public StoreDriverController(StoreDriverService service) {
+    private final StoreCredentials credentials;
+
+    public StoreDriverController(StoreDriverService service, StoreCredentials credentials) {
         this.service = service;
+        this.credentials = credentials;
     }
 
     @PostMapping("/create")
@@ -93,12 +97,30 @@ public class StoreDriverController {
         }
         return StoreDriverAuditScope.call(() -> {
             try {
+                if (credentials.enabled()) {
+                    var authenticated = service.authenticateSession(username, email, password);
+                    return authenticated == null ? identityResponse(null)
+                            : credentials.authenticated(authenticated.identity(), authenticated.owner());
+                }
                 var identity = username == null ? service.authenticate(email, password)
                         : service.authenticateUsername(username, password);
                 log.info("STORE_DRIVER action=authenticate outcome={}", identity == null ? "DENIED" : "SUCCESS");
                 return identityResponse(identity);
             } catch (RuntimeException ex) {
                 log.warn("STORE_DRIVER action=authenticate outcome=UNAVAILABLE");
+                return error(HttpStatus.SERVICE_UNAVAILABLE, "IDENTITY_UNAVAILABLE");
+            }
+        });
+    }
+
+    @PostMapping("/credentials")
+    ResponseEntity<?> credentials(@RequestBody StoreCredentials.Request request) {
+        if (!credentials.enabled()) return ResponseEntity.notFound().build();
+        return StoreDriverAuditScope.call(() -> {
+            try {
+                return ResponseEntity.ok(service.credentials(credentials, request));
+            } catch (RuntimeException ex) {
+                log.warn("STORE_DRIVER action=credentials outcome=UNAVAILABLE");
                 return error(HttpStatus.SERVICE_UNAVAILABLE, "IDENTITY_UNAVAILABLE");
             }
         });

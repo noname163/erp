@@ -20,6 +20,8 @@ class RealStoreManagerIT {
     static final boolean POSTGRES=Boolean.getBoolean("manager.disposable-postgres");
     static final String LOOKUP="fixture-lookup-exclusive-private-token";
     @Autowired TestRestTemplate http;
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    org.springframework.mail.javamail.JavaMailSender mail;
     @org.springframework.boot.test.web.server.LocalServerPort int port;
     @DynamicPropertySource
     static void configure(DynamicPropertyRegistry config) throws Exception {
@@ -34,6 +36,10 @@ class RealStoreManagerIT {
         config.add("app.store-customer-identity.enabled",()->true);
         config.add("ERP_HR_STORE_SHARED_TOKEN",()->"fixture-customer-exclusive-private-token");
         config.add("spring.mail.host",()->"127.0.0.1");
+        config.add("app.store-credentials.enabled",()->true);
+        config.add("app.store-credentials.origin",()->"https://store.test");
+        config.add("app.store-credentials.from",()->"sender@example.test");
+        config.add("ERP_HR_STORE_CREDENTIAL_STAMP_KEY",()->"disposable-fixture-key-for-credentials-only-0000");
         config.add("app.store-manager.enabled",()->true);
         config.add("app.store-manager.lookup-token",()->LOOKUP);
         config.add("app.store-manager.lookup-port",()->18189);
@@ -57,6 +63,29 @@ class RealStoreManagerIT {
     @Autowired com.dat.erp.utils.JwtUtils jwt;
 
     @Test void loginAndTripValidationReadCurrentGrantAfterRevocation() throws Exception {
+        var spool = java.nio.file.Files.createTempDirectory(java.nio.file.Path.of("target"), "store-mail-");
+        org.mockito.Mockito.doAnswer(invocation -> {
+            org.springframework.mail.SimpleMailMessage message = invocation.getArgument(0);
+            String address = message.getTo()[0];
+            if (!address.matches("[a-z-]+@example[.]test")) throw new IllegalStateException("Fixture recipient required");
+            var file = spool.resolve(address);
+            var tmp = java.nio.file.Files.createTempFile(spool, "delivery-", ".tmp");
+            java.nio.file.Files.writeString(tmp, message.getText());
+            java.nio.file.Files.move(tmp, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+            return null;
+        }).when(mail).send(org.mockito.ArgumentMatchers.any(org.springframework.mail.SimpleMailMessage.class));
+        try {
+            verifyStore(spool);
+        } finally {
+            try (var paths = java.nio.file.Files.list(spool)) {
+                for (var path : paths.toList()) java.nio.file.Files.deleteIfExists(path);
+            }
+            java.nio.file.Files.deleteIfExists(spool);
+        }
+    }
+
+    private void verifyStore(java.nio.file.Path spool) throws Exception {
         var company=new Company();
         company.setCode("test-company");
         company.setName("Fixture");
@@ -83,7 +112,7 @@ class RealStoreManagerIT {
         profiles.saveAndFlush(profile);
 
         for (String migration : java.util.List.of("store-manager-grants-v1.sql",
-                "store-customer-identity-v1.sql", "store-customer-identity-v2.sql")) {
+                "store-customer-identity-v1.sql", "store-customer-identity-v2.sql", "store-credentials-v1.sql")) {
             db.execute(java.nio.file.Files.readString(java.nio.file.Path.of("ops/db", migration)));
         }
         var driverRole=new Role();
@@ -153,6 +182,16 @@ class RealStoreManagerIT {
                     account_id,profile_id,admin_account_id,reason) VALUES (?,?,900001,1,true,?,?,?,'second fixture grant')
                 """, "test-company", "test-store", account.getId(), profile.getId(), account.getId());
         probe("granted");
+        assertEquals(0, new ProcessBuilder("python3", "src/test/fixtures/real_manager.py", "credentials",
+                spool.toAbsolutePath().toString()).inheritIO().start().waitFor());
+        assertEquals(3L, db.queryForObject("SELECT count(*) FROM store_credential_state WHERE verified_email IS NOT NULL", Long.class));
+        assertEquals(0L, db.queryForObject("SELECT count(*) FROM store_credential_token WHERE octet_length(digest) <> 32", Long.class));
+        org.junit.jupiter.api.Assertions.assertTrue(CryptoUtils.verifyHash("fixture password",
+                db.queryForObject("SELECT password_hash FROM account WHERE id=?", String.class, account.getId())));
+        // The first probe's manager cookie is intentionally stale after password changes.
+        // Refresh it for the later exact-trip revocation and outage checks.
+        assertEquals(0, new ProcessBuilder("python3", "src/test/fixtures/real_manager.py", "refresh-session")
+                .inheritIO().start().waitFor());
         var revoke=Map.of("version",1,"active",false,"accountId",account.getId(),"profileId",profile.getId(),"reason","retired");
         request.PUT(java.net.http.HttpRequest.BodyPublishers.ofString(new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(revoke)));
         assertEquals(200,client.send(request.build(),java.net.http.HttpResponse.BodyHandlers.discarding()).statusCode());

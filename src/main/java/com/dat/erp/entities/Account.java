@@ -25,7 +25,7 @@ import lombok.ToString;
 @AllArgsConstructor
 @Builder
 @EqualsAndHashCode(onlyExplicitlyIncluded = true, callSuper = true)
-@ToString(exclude = {"userProfile", "email", "storeUsername", "passwordHash"})
+@ToString(exclude = {"userProfile", "email", "storeUsername", "passwordHash", "storeDriverPasswordHash", "storeManagerPasswordHash"})
 @Entity
 @Table(name = "account")
 public class Account extends BaseAuditableEntity {
@@ -38,6 +38,14 @@ public class Account extends BaseAuditableEntity {
 
     @Column(name = "password_hash", nullable = false)
     private String passwordHash;
+
+    @JsonIgnore
+    @Column(name = "store_driver_password_hash", length = 80, insertable = false, updatable = false)
+    private String storeDriverPasswordHash;
+
+    @JsonIgnore
+    @Column(name = "store_manager_password_hash", length = 60, insertable = false, updatable = false)
+    private String storeManagerPasswordHash;
 
     @Column(name = "is_active")
     private Boolean isActive;

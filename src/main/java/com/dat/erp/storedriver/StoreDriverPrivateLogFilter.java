@@ -19,7 +19,8 @@ public final class StoreDriverPrivateLogFilter extends TurboFilter {
         if (attributes instanceof org.springframework.web.context.request.ServletRequestAttributes servlet) {
             var request = servlet.getRequest();
             String path = request.getRequestURI().substring(request.getContextPath().length());
-            managerRequest = path.startsWith("/internal/v1/store-managers/") || path.startsWith("/api/store-manager/");
+            managerRequest = path.startsWith("/internal/v1/store-managers/") || path.startsWith("/api/store-manager/")
+                    || path.equals("/internal/v1/store-customer-accounts/credentials");
         }
         if (!StoreDriverAuditScope.isActive() && !managerRequest) return FilterReply.NEUTRAL;
         String name = logger.getName();

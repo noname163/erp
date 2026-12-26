@@ -22,13 +22,21 @@ public final class StoreDriverPassword {
         return stored != null && stored.startsWith(PREFIX);
     }
 
+    public static String unwrap(String stored) {
+        if (!isDriverHash(stored)) return null;
+        String unwrapped = stored.substring(PREFIX.length());
+        return unwrapped.length() == 60 && unwrapped.startsWith("$2a$12$") ? unwrapped : null;
+    }
+
+    static String effectiveHash(Account account) {
+        return account.getStoreDriverPasswordHash() == null ? account.getPasswordHash() : account.getStoreDriverPasswordHash();
+    }
+
     static String forDriverAuthentication(Account account) {
         if (account == null || account.getPasswordHash() == null) return null;
-        String stored = account.getPasswordHash();
+        String stored = effectiveHash(account);
         if (account.isStoreDriverOnly()) {
-            if (!isDriverHash(stored)) return null;
-            String unwrapped = stored.substring(PREFIX.length());
-            return unwrapped.length() == 60 && unwrapped.startsWith("$2a$12$") ? unwrapped : null;
+            return unwrap(stored);
         }
         return isDriverHash(stored) ? null : stored;
     }
