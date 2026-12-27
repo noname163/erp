@@ -145,7 +145,7 @@ public class EmployeeAccountServiceImpl extends AbstractAuditableService impleme
 
         String rawPassword = passwordGenerator.generate();
 
-        ProvisionedEmployee provisioned = persistEmployee(request, role, rawPassword, companyCode, false);
+        ProvisionedEmployee provisioned = persistEmployee(request, role, rawPassword, companyCode, false, null);
         UserProfile profile = provisioned.profile();
         Account account = provisioned.account();
 
@@ -162,6 +162,12 @@ public class EmployeeAccountServiceImpl extends AbstractAuditableService impleme
     @Transactional
     @Override
     public UserProfile createStoreDriver(CreateEmployeeRequest request, String companyCode, Role role, String password) {
+        return createStoreDriver(request, companyCode, role, password, null);
+    }
+
+    @Transactional
+    @Override
+    public UserProfile createStoreDriver(CreateEmployeeRequest request, String companyCode, Role role, String password, String username) {
         StoreDriverAuditScope.requireActive();
         // The internal caller validates the configured tenant/department and exact
         // role row; this is a second fixed-role check, not a role-code resolver.
@@ -171,7 +177,7 @@ public class EmployeeAccountServiceImpl extends AbstractAuditableService impleme
                 || !role.getCode().equals(request.getRoleCode())) {
             throw new IllegalStateException("Driver provision scope is invalid");
         }
-        UserProfile profile = persistEmployee(request, role, password, companyCode, true).profile();
+        UserProfile profile = persistEmployee(request, role, password, companyCode, true, username).profile();
         // No welcome email: only the initial password supplied by the authorized
         // Store actor is used. It is hashed in HR and never returned.
         userProfileRepository.flush();
@@ -179,7 +185,7 @@ public class EmployeeAccountServiceImpl extends AbstractAuditableService impleme
     }
 
     private ProvisionedEmployee persistEmployee(CreateEmployeeRequest request, Role role, String password,
-            String companyCode, boolean driverOnly) {
+            String companyCode, boolean driverOnly, String username) {
         Account account = employeeAccountMapper.toAccount(request);
         account.setPasswordHash(driverOnly
                 ? StoreDriverPassword.hash(password) : CryptoUtils.hash(password));
@@ -187,6 +193,7 @@ public class EmployeeAccountServiceImpl extends AbstractAuditableService impleme
         account.setRole(role);
         if (driverOnly) {
             account.setCompanyCode(companyCode);
+            account.setStoreUsername(username);
             account.setStoreDriverOnly(true);
             account.setStoreDriverEnabled(true);
         }

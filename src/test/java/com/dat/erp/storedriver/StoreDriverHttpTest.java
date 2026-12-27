@@ -2,6 +2,9 @@ package com.dat.erp.storedriver;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.verifyNoInteractions;
 
 import java.io.ByteArrayInputStream;
@@ -109,6 +112,45 @@ class StoreDriverHttpTest {
         dept.setCompanyCode(COMPANY);
         dept.setStatus(CommonStatus.ACTIVATE);
         departments.saveAndFlush(dept);
+    }
+
+    @Test
+    void provisionsAndListsUsernameWithoutEmailWithinDriverScope() throws Exception {
+        String username = "fixture-driver-slug";
+        var create = Map.of("username",username,"company",COMPANY,"firstName","Lan","lastName","Nguyen",
+                "phone","0901234567","password",PASSWORD);
+        var outsideTenant = new HashMap<>(create);
+        outsideTenant.put("company",OTHER_COMPANY);
+        assertEquals(HttpStatus.BAD_REQUEST,post("/create",outsideTenant,DRIVER_TOKEN).getStatusCode());
+        assertTrue(accounts.findStoreAccountByUsername(username).isEmpty());
+        var created = success(post("/create",create,DRIVER_TOKEN));
+        long id = Long.parseLong(created.path("subject").asText());
+        assertNull(accounts.findById(id).orElseThrow().getEmail());
+        assertEquals(created, success(post("/authenticate", Map.of("username",username,"company",COMPANY,"password",PASSWORD), DRIVER_TOKEN)));
+        var profile = post("/profile", validation(created), DRIVER_TOKEN);
+        assertEquals(HttpStatus.OK, profile.getStatusCode());
+        var profileBody = json.readTree(profile.getBody());
+        assertEquals(created, profileBody.path("identity"));
+        assertEquals(username, profileBody.path("username").asText());
+        assertTrue(profileBody.path("email").isNull());
+        var outsideProfile = new HashMap<>(validation(created));
+        outsideProfile.put("company", OTHER_COMPANY);
+        assertEquals(HttpStatus.UNAUTHORIZED, post("/profile", outsideProfile, DRIVER_TOKEN).getStatusCode());
+        assertEquals(HttpStatus.UNAUTHORIZED, post("/profile", validation(created), CUSTOMER_TOKEN).getStatusCode());
+        var query = Map.of("company",COMPANY,"term",username,"after",0);
+        var listResponse = post("/list",query,DRIVER_TOKEN);
+        assertEquals(HttpStatus.OK,listResponse.getStatusCode());
+        var listed = json.readTree(listResponse.getBody());
+        assertEquals(COMPANY,listed.path("company").asText());
+        assertEquals(username,listed.path("drivers").get(0).path("username").asText());
+        assertFalse(listed.toString().contains(PASSWORD));
+        assertEquals(HttpStatus.UNAUTHORIZED,post("/list",query,CUSTOMER_TOKEN).getStatusCode());
+        jdbc.update("UPDATE account SET store_driver_enabled=false WHERE id=?",id);
+        assertEquals(HttpStatus.UNAUTHORIZED,post("/validate",validation(created),DRIVER_TOKEN).getStatusCode());
+        assertEquals(HttpStatus.UNAUTHORIZED, post("/profile", validation(created), DRIVER_TOKEN).getStatusCode());
+        var disabledList = post("/list",query,DRIVER_TOKEN);
+        assertEquals(HttpStatus.OK,disabledList.getStatusCode());
+        assertFalse(json.readTree(disabledList.getBody()).path("drivers").get(0).path("enabled").asBoolean());
     }
 
     @Test

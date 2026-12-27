@@ -34,7 +34,7 @@ public class StoreDriverSecurity {
     public static final String BASE = "/internal/v1/store-drivers";
     private static final int MAX_BODY_BYTES = 4096;
     private static final Pattern SECRET = Pattern.compile("[A-Za-z0-9_-]{32,256}");
-    private static final Set<String> PATHS = Set.of(BASE + "/search", BASE + "/create", BASE + "/authenticate", BASE + "/validate", BASE + "/resolve");
+    private static final Set<String> PATHS = Set.of(BASE + "/list", BASE + "/search", BASE + "/create", BASE + "/authenticate", BASE + "/validate", BASE + "/resolve", BASE + "/profile", BASE + "/credentials");
     private static final Set<String> LOOPBACK = Set.of("127.0.0.1", "::1", "0:0:0:0:0:0:0:1", "::ffff:127.0.0.1", "0:0:0:0:0:ffff:127.0.0.1");
 
     @Bean
@@ -71,7 +71,7 @@ public class StoreDriverSecurity {
                 .requestCache(cache -> cache.disable())
                 .csrf(csrf -> csrf.disable())
                 .authorizeHttpRequests(auth -> auth.anyRequest().permitAll())
-                .addFilterBefore(new CredentialFilter(enabled, token, Set.of("/internal/v1/store-managers/authenticate", "/internal/v1/store-managers/validate", "/internal/v1/store-managers/trips")), AuthorizationFilter.class)
+                .addFilterBefore(new CredentialFilter(enabled, token, Set.of("/internal/v1/store-managers/authenticate", "/internal/v1/store-managers/validate", "/internal/v1/store-managers/trips", "/internal/v1/store-managers/profile", "/internal/v1/store-managers/credentials")), AuthorizationFilter.class)
                 .build();
     }
 
@@ -122,10 +122,10 @@ public class StoreDriverSecurity {
     }
 
     /** Synchronous, small JSON requests only; no unbounded buffering. */
-    private static final class BoundedBody extends HttpServletRequestWrapper {
+    public static final class BoundedBody extends HttpServletRequestWrapper {
         private final byte[] body;
 
-        private BoundedBody(HttpServletRequest request, byte[] body) {
+        public BoundedBody(HttpServletRequest request, byte[] body) {
             super(request);
             this.body = body;
         }

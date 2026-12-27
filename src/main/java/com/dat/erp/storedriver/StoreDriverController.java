@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.dat.erp.storecredentials.StoreCredentials;
 import com.fasterxml.jackson.databind.JsonNode;
 
 import io.swagger.v3.oas.annotations.Hidden;
@@ -34,34 +35,43 @@ public class StoreDriverController {
             "[A-Za-z0-9!#$%&'*+/=?^_{|}~-]+(?:\\.[A-Za-z0-9!#$%&'*+/=?^_{|}~-]+)*@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+");
     private static final Pattern PHONE = Pattern.compile("^\\+?[0-9\\- ]{7,20}$");
     private static final Pattern CODE = Pattern.compile("[A-Za-z0-9_-]{1,100}");
-    private static final Set<String> CREATE_FIELDS = Set.of("email", "firstName", "lastName", "phone", "password", "gender");
-    private static final Set<String> AUTH_FIELDS = Set.of("email", "password");
+    private static final Pattern USERNAME = Pattern.compile("[a-z0-9][a-z0-9._+\\-]{2,99}");
+    private static final Set<String> CREATE_FIELDS = Set.of("username", "company", "email", "firstName", "lastName", "phone", "password", "gender");
+    private static final Set<String> AUTH_FIELDS = Set.of("username", "company", "email", "password");
     private static final Set<String> VALIDATE_FIELDS = Set.of("company", "employee", "subject");
 
     private final StoreDriverService service;
 
-    public StoreDriverController(StoreDriverService service) {
+    private final StoreCredentials credentials;
+
+    public StoreDriverController(StoreDriverService service, StoreCredentials credentials) {
         this.service = service;
+        this.credentials = credentials;
     }
 
     @PostMapping("/create")
     ResponseEntity<?> create(@RequestBody JsonNode body) {
         if (!allowedFields(body, CREATE_FIELDS)) return invalid();
         String email = canonicalEmail(body);
+        String username = username(body);
+        if ((body.has("username") && username == null) || (body.has("email") && email == null)
+                || (username == null && (email == null || body.has("company")))
+                || (username != null && !service.permitsCompany(body.path("company").textValue()))) return invalid();
         String firstName = stripped(body, "firstName", 100);
         String lastName = stripped(body, "lastName", 100);
         String phone = stripped(body, "phone", 21);
         String password = password(body, true);
         // Gender was accepted by the legacy HR create DTO but was not persisted.
         // It is optional here; no welcome email/greeting is generated.
-        if (email == null || firstName == null || lastName == null || phone == null || password == null
+        if (firstName == null || lastName == null || phone == null || password == null
                 || !PHONE.matcher(phone).matches() || phone.chars().filter(Character::isDigit).count() < 7
                 || (body.has("gender") && !Set.of("MALE", "FEMALE", "OTHER").contains(body.path("gender").asText("")))) {
             return invalid();
         }
         return StoreDriverAuditScope.call(() -> {
             try {
-                var identity = service.create(email, firstName, lastName, phone, password);
+                var identity = username == null ? service.create(email, firstName, lastName, phone, password)
+                        : service.createAccount(username, email, firstName, lastName, phone, password);
                 log.info("STORE_DRIVER action=create outcome=SUCCESS");
                 return ResponseEntity.ok(identity);
             } catch (StoreDriverService.Conflict | DataIntegrityViolationException ex) {
@@ -78,15 +88,39 @@ public class StoreDriverController {
     ResponseEntity<?> authenticate(@RequestBody JsonNode body) {
         if (!allowedFields(body, AUTH_FIELDS)) return invalid();
         String email = canonicalEmail(body);
+        String username = username(body);
         String password = password(body, false);
-        if (email == null || password == null) return invalid();
+        if ((email == null) == (username == null) || password == null
+                || (username == null && body.size() != 2)
+                || (username != null && (body.size() != 3 || !service.permitsCompany(body.path("company").textValue())))) {
+            return invalid();
+        }
         return StoreDriverAuditScope.call(() -> {
             try {
-                var identity = service.authenticate(email, password);
+                if (credentials.enabled()) {
+                    var authenticated = service.authenticateSession(username, email, password);
+                    return authenticated == null ? identityResponse(null)
+                            : credentials.authenticated(authenticated.identity(), authenticated.owner());
+                }
+                var identity = username == null ? service.authenticate(email, password)
+                        : service.authenticateUsername(username, password);
                 log.info("STORE_DRIVER action=authenticate outcome={}", identity == null ? "DENIED" : "SUCCESS");
                 return identityResponse(identity);
             } catch (RuntimeException ex) {
                 log.warn("STORE_DRIVER action=authenticate outcome=UNAVAILABLE");
+                return error(HttpStatus.SERVICE_UNAVAILABLE, "IDENTITY_UNAVAILABLE");
+            }
+        });
+    }
+
+    @PostMapping("/credentials")
+    ResponseEntity<?> credentials(@RequestBody StoreCredentials.Request request) {
+        if (!credentials.enabled()) return ResponseEntity.notFound().build();
+        return StoreDriverAuditScope.call(() -> {
+            try {
+                return ResponseEntity.ok(service.credentials(credentials, request));
+            } catch (RuntimeException ex) {
+                log.warn("STORE_DRIVER action=credentials outcome=UNAVAILABLE");
                 return error(HttpStatus.SERVICE_UNAVAILABLE, "IDENTITY_UNAVAILABLE");
             }
         });
@@ -99,6 +133,23 @@ public class StoreDriverController {
         if(term==null || term.length()<2 || !body.path("after").isIntegralNumber() ||
                 !body.path("after").canConvertToLong() || body.get("after").asLong()<0) return invalid();
         return StoreDriverAuditScope.call(()->ResponseEntity.ok(service.search(term,body.get("after").asLong())));
+    }
+
+    @PostMapping("/list")
+    ResponseEntity<?> list(@RequestBody JsonNode body) {
+        if (!allowedFields(body, Set.of("company", "term", "after")) || !service.permitsCompany(body.path("company").textValue())
+                || !body.path("term").isTextual()
+                || !body.path("after").isIntegralNumber() || !body.path("after").canConvertToLong()
+                || body.path("after").asLong() < 0) return invalid();
+        String term = body.path("term").asText();
+        if (term.length() > 64 || term.codePoints().anyMatch(Character::isISOControl)) return invalid();
+        return StoreDriverAuditScope.call(() -> {
+            try {
+                return ResponseEntity.ok(service.list(term.strip(), body.path("after").asLong()));
+            } catch (RuntimeException ex) {
+                return error(HttpStatus.SERVICE_UNAVAILABLE, "IDENTITY_UNAVAILABLE");
+            }
+        });
     }
 
     @PostMapping("/resolve")
@@ -137,6 +188,23 @@ public class StoreDriverController {
         });
     }
 
+    @PostMapping("/profile")
+    ResponseEntity<?> profile(@RequestBody JsonNode body) {
+        if (!allowedFields(body, VALIDATE_FIELDS)) return invalid();
+        String company = text(body, "company");
+        Long employee = positiveId(text(body, "employee"));
+        Long subject = positiveId(text(body, "subject"));
+        if (company == null || !CODE.matcher(company).matches() || employee == null || subject == null) return invalid();
+        return StoreDriverAuditScope.call(() -> {
+            try {
+                var details = service.profile(company, employee, subject);
+                return details == null ? error(HttpStatus.UNAUTHORIZED, "INVALID_CREDENTIALS") : ResponseEntity.ok(details);
+            } catch (RuntimeException ex) {
+                return error(HttpStatus.SERVICE_UNAVAILABLE, "IDENTITY_UNAVAILABLE");
+            }
+        });
+    }
+
     @ExceptionHandler(HttpMessageNotReadableException.class)
     ResponseEntity<?> malformed() {
         return invalid();
@@ -160,6 +228,11 @@ public class StoreDriverController {
                 || value.codePoints().anyMatch(Character::isISOControl)) return null;
         value = value.strip();
         return value.isBlank() || value.length() > maxLength ? null : value;
+    }
+
+    private static String username(JsonNode body) {
+        String value = stripped(body, "username", 100);
+        return value != null && USERNAME.matcher(value).matches() ? value : null;
     }
 
     private static String canonicalEmail(JsonNode body) {

@@ -19,7 +19,7 @@ def call(path, expected, data=None):
         return r.headers,json.loads(r.read() or b'null')
 # Transparent loopback TCP relay allows stopping only the Manager connection.
 # Request bodies and responses are generated exclusively by the real services.
-if sys.argv[1] in ('granted','revoked'):
+if sys.argv[1] in ('granted','revoked','credentials','refresh-session'):
     import socket, socketserver, threading, select
     class Relay(socketserver.BaseRequestHandler):
         def handle(self):
@@ -41,7 +41,128 @@ if sys.argv[1]=='manager-offline-driver':
     print('PASS driver login fails closed while Manager collision check is offline')
     sys.exit(0)
 session_file = Path('target/real-manager-session')
+
+def login(username, password, expected=200):
+    headers.pop('Cookie', None)
+    headers.pop('X-CSRF-Token', None)
+    response_headers, body = call('/auth/login', expected, {'username':username,'password':password})
+    if expected != 200:
+        return
+    session = {'Cookie':response_headers['Set-Cookie'].split(';')[0], 'X-CSRF-Token':body['csrfToken']}
+    headers.update(session)
+    return session
+
+if sys.argv[1] == 'refresh-session':
+    new = login('fixture-manager', 'replacement fixture password')
+    session_file.write_text(new['Cookie'] + '\n' + new['X-CSRF-Token'])
+    sys.exit(0)
+
+def check_mail(spool, address, purpose):
+    import time
+    file = spool / address
+    for _ in range(50):
+        if file.exists():
+            text = file.read_text()
+            if text.startswith('https://store.test/login?' + purpose + '#'):
+                return text.splitlines()[0].split('#', 1)[1]
+        time.sleep(.1)
+    raise AssertionError('Expected fixture message was missing')
+
+if sys.argv[1] in ('negative-issue', 'negative-consume'):
+    spool = Path(sys.argv[2])
+    if sys.argv[1] == 'negative-issue':
+        (spool / 'buyer-recovery@example.test').unlink(missing_ok=True)
+        call('/auth/recovery/request', 202, {'username':'fixture-new-buyer'})
+        check_mail(spool, 'buyer-recovery@example.test', 'reset')
+    else:
+        reset = check_mail(spool, 'buyer-recovery@example.test', 'reset')
+        call('/auth/recovery/reset', 400, {'token':reset,'newPassword':'rejected fixture password'})
+        print('PASS reset denied for', sys.argv[3], 'credential')
+    sys.exit(0)
+
+if sys.argv[1] == 'credentials':
+    spool = Path(sys.argv[2])
+    call('/auth/recovery/request', 202, {'username':'fixture-new-buyer'})
+    call('/auth/recovery/request', 202, {'username':'unknown-fixture'})
+    call('/auth/recovery/request', 202, {'username':'fixture-driver'})
+    for username, old, address, role in (
+        ('fixture-new-buyer', 'disposable fixture password', 'buyer-recovery@example.test', 'CUSTOMER'),
+        ('fixture-driver', 'fixture password', 'driver-recovery@example.test', 'DRIVER'),
+        ('fixture-manager', 'fixture password', 'manager-recovery@example.test', 'MANAGER'),
+    ):
+        previous = login(username, old)
+        original = call('/auth/profile', 200)[1]
+        assert original['role'] == role and original['canChangePassword'] and not original['emailVerified']
+        current = login(username, old)
+        change = {'currentPassword':old,'newPassword':'changed fixture password'}
+        del headers['X-CSRF-Token']
+        call('/auth/profile/password', 403, change)
+        headers.update(current)
+        call('/auth/profile/password', 403, dict(change, currentPassword='wrong fixture password'))
+        call('/auth/profile/password', 204, change)
+        headers.update(previous)
+        call('/auth/session', 401)
+        login(username, old, 401)
+        active = login(username, change['newPassword'])
+        call('/auth/profile/email', 202, {'email':address,'currentPassword':change['newPassword']})
+        verify = check_mail(spool, address, 'verify')
+        # A verification token cannot be used as a reset token or in another signed-in account.
+        call('/auth/recovery/reset', 400, {'token':verify,'newPassword':'replacement fixture password'})
+        login('fixture-planner', 'fixture password')
+        call('/auth/profile/email/verify', 400, {'token':verify})
+        headers.update(active)
+        call('/auth/profile/email/verify', 204, {'token':verify})
+        login(username, change['newPassword'])
+        call('/auth/profile/email/verify', 400, {'token':verify})
+        profile = call('/auth/profile', 200)[1]
+        assert profile['emailVerified'] and profile['email'] == address
+        call('/auth/recovery/request', 202, {'username':username})
+        reset = check_mail(spool, address, 'reset')
+        if original['role'] == 'DRIVER':
+            from concurrent.futures import ThreadPoolExecutor
+
+            def compete(_):
+                data = json.dumps({'token':reset,'newPassword':'replacement fixture password'}).encode()
+                req = urllib.request.Request(base + '/auth/recovery/reset', headers=headers, data=data)
+                try:
+                    response = opener.open(req, timeout=8)
+                except urllib.error.HTTPError as error:
+                    response = error
+                with response:
+                    return response.status
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                assert sorted(pool.map(compete, range(2))) == [204, 400]
+        else:
+            call('/auth/recovery/reset', 204, {'token':reset,'newPassword':'replacement fixture password'})
+        call('/auth/session', 401)
+        call('/auth/recovery/reset', 400, {'token':reset,'newPassword':'replacement fixture password'})
+        login(username, change['newPassword'], 401)
+        login(username, 'replacement fixture password')
+        print('PASS HR credentials, CSRF, ownership, email delivery, replay and session reset', original['role'])
+    login('manager@example.test', 'replacement fixture password')
+    login('legacy-buyer@example.test', 'fixture password')
+    login('fixture-new-buyer', 'replacement fixture password')
+    rate_payload = {'currentPassword':'wrong fixture password','newPassword':'third fixture password'}
+    call('/auth/profile/password', 403, rate_payload)
+    call('/auth/profile/password', 403, rate_payload)
+    call('/auth/profile/password', 429, rate_payload)
+    assert not (spool / 'driver@example.test').exists()
+    print('PASS HR reauthentication quota and optional recovery email')
+    sys.exit(0)
 if sys.argv[1]=='granted':
+    call('/auth/customer/register',201,{'username':'fixture-new-buyer','password':'disposable fixture password',
+        'confirmation':'disposable fixture password','fullName':'New buyer','phone':'0901234567','deliveryAddress':'Fixture address'})
+    for username,password in [('legacy-buyer@example.test','fixture password'),('fixture-new-buyer','disposable fixture password')]:
+        login=call('/auth/login',200,{'username':username,'password':password})
+        assert login[1]['user']['role']=='CUSTOMER_PENDING'
+        headers.update({'Cookie':login[0]['Set-Cookie'].split(';')[0],'X-CSRF-Token':login[1]['csrfToken']})
+        profile=call('/auth/profile',200)[1]
+        assert (profile['username'],profile['status'],profile['emailVerified'])==(username,'PENDING',False)
+        if username=='fixture-new-buyer': assert profile['email'] is None
+        call('/customer/v1/order-requests',403,{})
+        del headers['Cookie'],headers['X-CSRF-Token']
+    print('PASS legacy and new username logins through Store and HR, optional email and pending order denial')
     planner=call('/auth/login',200,{'username':'fixture-planner','password':'fixture password'})
     headers.update({'Cookie':planner[0]['Set-Cookie'].split(';')[0],'X-CSRF-Token':planner[1]['csrfToken']})
     options=call('/store/driver-planning/search',200,{'term':'Fixture','after':0})[1]['drivers']
@@ -59,6 +180,8 @@ if sys.argv[1]=='granted':
     driver=call('/auth/login',200,{'username':'driver@example.test','password':'fixture password'})
     assert driver[1]['user']['role']=='DRIVER'
     headers.update({'Cookie':driver[0]['Set-Cookie'].split(';')[0],'X-CSRF-Token':driver[1]['csrfToken']})
+    driver_profile=call('/auth/profile',200)[1]
+    assert driver_profile['username']=='driver@example.test' and driver_profile['role']=='DRIVER'
     draft=call('/store/driver-work/stops/1',200)[1]
     assert draft['stop']['status']=='DRAFT'
     product=draft['items'][0]['product_id']
@@ -71,9 +194,14 @@ if sys.argv[1]=='granted':
     del headers['Cookie'],headers['X-CSRF-Token']
     login = call('/auth/login',200,{'username':'manager@example.test','password':'fixture password'})
     assert login[1]['user']['role']=='MANAGER'
-    cookie = login[0]['Set-Cookie'].split(';')[0]
+    alias=call('/auth/login',200,{'username':'fixture-manager','password':'fixture password'})
+    assert alias[1]['user']==login[1]['user']
+    cookie = alias[0]['Set-Cookie'].split(';')[0]
+    headers.update({'Cookie':cookie,'X-CSRF-Token':alias[1]['csrfToken']})
+    profile=call('/auth/profile',200)[1]
+    assert (profile['username'],profile['role'])==('fixture-manager','MANAGER')
     session_file.touch(mode=0o600,exist_ok=False)
-    session_file.write_text(cookie+'\n'+login[1]['csrfToken'])
+    session_file.write_text(cookie+'\n'+alias[1]['csrfToken'])
 cookie,csrf=session_file.read_text().splitlines()
 headers.update({'Cookie':cookie,'X-CSRF-Token':csrf})
 path='/store/manager-work/trips/1/stops'

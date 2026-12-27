@@ -66,7 +66,8 @@ public class StoreCustomerIdentitySecurity {
             }
             response.setHeader("Cache-Control", "no-store");
             if (!enabled || !"POST".equals(request.getMethod())
-                    || !(path.equals(BASE + "/register") || path.equals(BASE + "/authenticate"))) {
+                    || !(path.equals(BASE + "/register") || path.equals(BASE + "/authenticate")
+                    || path.equals(BASE + "/validate") || path.equals(BASE + "/credentials"))) {
                 response.setStatus(HttpServletResponse.SC_NOT_FOUND);
                 return;
             }
@@ -75,6 +76,19 @@ public class StoreCustomerIdentitySecurity {
             if (headers.hasMoreElements() || !header.startsWith(BEARER) || header.length() > BEARER.length() + 256
                     || !MessageDigest.isEqual(secret, header.substring(BEARER.length()).getBytes(StandardCharsets.UTF_8))) {
                 response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+                return;
+            }
+            if (path.equals(BASE + "/credentials")) {
+                if (request.getQueryString() != null || request.getContentLengthLong() > 4096) {
+                    response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
+                    return;
+                }
+                byte[] body = request.getInputStream().readNBytes(4097);
+                if (body.length > 4096) {
+                    response.setStatus(HttpServletResponse.SC_REQUEST_ENTITY_TOO_LARGE);
+                    return;
+                }
+                chain.doFilter(new com.dat.erp.storedriver.StoreDriverSecurity.BoundedBody(request, body), response);
                 return;
             }
             chain.doFilter(request, response);

@@ -29,6 +29,15 @@ public interface AccountRepository extends JpaRepository<Account, Long> {
             left join fetch a.role
             left join fetch a.userProfile p
             left join fetch p.department
+            where a.storeUsername = :username
+            """)
+    Optional<Account> findStoreAccountByUsername(@Param("username") String username);
+
+    @Query("""
+            select a from Account a
+            left join fetch a.role
+            left join fetch a.userProfile p
+            left join fetch p.department
             where a.id = :accountId
             """)
     Optional<Account> findDriverCandidateById(@Param("accountId") Long accountId);
@@ -53,6 +62,21 @@ public interface AccountRepository extends JpaRepository<Account, Long> {
         """)
     List<Long> searchDispatchProfiles(@Param("company") String company,@Param("department") String department,
         @Param("term") String term,@Param("after") long after,org.springframework.data.domain.Pageable page);
+
+    @Query("""
+            select a from Account a join fetch a.role r join fetch a.userProfile p join fetch p.department d
+            where a.companyCode=:company and p.companyCode=:company and d.companyCode=:company
+              and d.code=:department and d.isDeleted=false and d.status=com.dat.erp.constants.CommonStatus.ACTIVATE
+              and r.code=:role and a.isDeleted=false and p.isDeleted=false
+              and (a.storeDriverOnly=true or a.storeDriverEnabled=true) and p.id>:after
+              and (locate(:term,lower(concat(coalesce(p.lastName,''),' ',coalesce(p.firstName,''))))>0
+                or locate(:term,lower(coalesce(p.employeeNumber,'')))>0
+                or locate(:term,lower(coalesce(a.storeUsername,a.email,'')))>0)
+            order by p.id
+            """)
+    List<Account> listStoreDriverAccounts(@Param("company") String company, @Param("department") String department,
+            @Param("role") String role, @Param("term") String term, @Param("after") long after,
+            org.springframework.data.domain.Pageable page);
 
     Optional<Account> findByCode(String code);
 

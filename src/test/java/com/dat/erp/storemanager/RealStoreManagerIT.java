@@ -20,6 +20,8 @@ class RealStoreManagerIT {
     static final boolean POSTGRES=Boolean.getBoolean("manager.disposable-postgres");
     static final String LOOKUP="fixture-lookup-exclusive-private-token";
     @Autowired TestRestTemplate http;
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    org.springframework.mail.javamail.JavaMailSenderImpl mail;
     @org.springframework.boot.test.web.server.LocalServerPort int port;
     @DynamicPropertySource
     static void configure(DynamicPropertyRegistry config) throws Exception {
@@ -31,6 +33,14 @@ class RealStoreManagerIT {
         config.add("ERP_HR_STORE_DRIVER_DEPARTMENT",()->"dispatch");
         config.add("ERP_HR_STORE_DRIVER_ROLE",()->"driver-employee");
         config.add("ERP_HR_STORE_DRIVER_TOKEN",()->"fixture-driver-exclusive-private-token");
+        config.add("app.store-customer-identity.enabled",()->true);
+        config.add("ERP_HR_STORE_SHARED_TOKEN",()->"fixture-customer-exclusive-private-token");
+        config.add("spring.mail.host",()->"127.0.0.1");
+        config.add("management.health.mail.enabled",()->false);
+        config.add("app.store-credentials.enabled",()->true);
+        config.add("app.store-credentials.origin",()->"https://store.test");
+        config.add("app.store-credentials.from",()->"sender@example.test");
+        config.add("ERP_HR_STORE_CREDENTIAL_STAMP_KEY",()->"disposable-fixture-key-for-credentials-only-0000");
         config.add("app.store-manager.enabled",()->true);
         config.add("app.store-manager.lookup-token",()->LOOKUP);
         config.add("app.store-manager.lookup-port",()->18189);
@@ -54,6 +64,29 @@ class RealStoreManagerIT {
     @Autowired com.dat.erp.utils.JwtUtils jwt;
 
     @Test void loginAndTripValidationReadCurrentGrantAfterRevocation() throws Exception {
+        var spool = java.nio.file.Files.createTempDirectory(java.nio.file.Path.of("target"), "store-mail-");
+        org.mockito.Mockito.doAnswer(invocation -> {
+            org.springframework.mail.SimpleMailMessage message = invocation.getArgument(0);
+            String address = message.getTo()[0];
+            if (!address.matches("[a-z-]+@example[.]test")) throw new IllegalStateException("Fixture recipient required");
+            var file = spool.resolve(address);
+            var tmp = java.nio.file.Files.createTempFile(spool, "delivery-", ".tmp");
+            java.nio.file.Files.writeString(tmp, message.getText());
+            java.nio.file.Files.move(tmp, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+            return null;
+        }).when(mail).send(org.mockito.ArgumentMatchers.any(org.springframework.mail.SimpleMailMessage.class));
+        try {
+            verifyStore(spool);
+        } finally {
+            try (var paths = java.nio.file.Files.list(spool)) {
+                for (var path : paths.toList()) java.nio.file.Files.deleteIfExists(path);
+            }
+            java.nio.file.Files.deleteIfExists(spool);
+        }
+    }
+
+    private void verifyStore(java.nio.file.Path spool) throws Exception {
         var company=new Company();
         company.setCode("test-company");
         company.setName("Fixture");
@@ -79,7 +112,10 @@ class RealStoreManagerIT {
         profile.setIsActive(true);
         profiles.saveAndFlush(profile);
 
-        db.execute(java.nio.file.Files.readString(java.nio.file.Path.of("ops/db/store-manager-grants-v1.sql")));
+        for (String migration : java.util.List.of("store-manager-grants-v1.sql",
+                "store-customer-identity-v1.sql", "store-customer-identity-v2.sql", "store-credentials-v1.sql")) {
+            db.execute(java.nio.file.Files.readString(java.nio.file.Path.of("ops/db", migration)));
+        }
         var driverRole=new Role();
         driverRole.setCode("driver-employee"); driverRole.setName("Driver employee");
         driverRole.setType("EMPLOYEE"); driverRole.setIsPublic(true); roles.saveAndFlush(driverRole);
@@ -99,6 +135,18 @@ class RealStoreManagerIT {
                 "jdbc:postgresql://127.0.0.1:55478/store_fixture","postgres","disposable-only"));
         store.update("insert into customer_portal_account(username,password_hash,role,enabled) values(?,?,'OPERATOR',true)",
                 "fixture-planner",new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder().encode("fixture password"));
+        java.util.UUID legacy = java.util.UUID.randomUUID();
+        db.update("INSERT INTO store_customer_identity(binding_id,canonical_email,password_hash) VALUES (?,?,?)",
+                legacy, "legacy-buyer@example.test", new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder(12)
+                        .encode("fixture password"));
+        store.update("""
+                INSERT INTO customer_portal_registration(id,normalized_email,full_name,phone,status)
+                VALUES (?,?,?,?,'PENDING')
+                """, legacy, "legacy-buyer@example.test", "Legacy buyer", "0901234567");
+        store.update("""
+                INSERT INTO portal_manager_username(username,installation,company,account_id,profile_id)
+                VALUES (?,?,?,?,?)
+                """, "fixture-manager", "test-store", "test-company", account.getId(), profile.getId());
         store.update("update bread_delivery set employee_ref=? where id=1",driverProfile.getId().toString());
         store.update("""
                 insert into bread_driver_assignment(stop_id,trip_id,identity_source,company_ref,employee_ref,account_ref,order_id)
@@ -130,7 +178,38 @@ class RealStoreManagerIT {
         request.header("X-Store-Manager-CSRF",csrf);
         assertEquals(200,client.send(request.build(),java.net.http.HttpResponse.BodyHandlers.discarding()).statusCode());
         assertEquals(409,client.send(request.build(),java.net.http.HttpResponse.BodyHandlers.discarding()).statusCode());
+        db.update("""
+                INSERT INTO store_manager_grant_event(company_code,installation,trip_id,version,active,
+                    account_id,profile_id,admin_account_id,reason) VALUES (?,?,900001,1,true,?,?,?,'second fixture grant')
+                """, "test-company", "test-store", account.getId(), profile.getId(), account.getId());
         probe("granted");
+        var buyer = store.queryForObject("SELECT id FROM customer_portal_registration WHERE username='fixture-new-buyer'",
+                java.util.UUID.class);
+        store.update("UPDATE customer_portal_registration SET status='APPROVED' WHERE id=?", buyer);
+        store.update("""
+                INSERT INTO customer_portal_account(id, username, role, customer_id, enabled, hr_binding_id)
+                VALUES (?, 'fixture-new-buyer', 'CUSTOMER', 1, true, ?)
+                """, buyer, buyer);
+        db.update("UPDATE account SET store_username='fixture-driver' WHERE id=?", driver.getId());
+        store.update("INSERT INTO portal_username_claim(username,owner_id,kind) VALUES (?,?,'DRIVER')",
+                "fixture-driver", java.util.UUID.randomUUID());
+        probe("credentials", spool.toAbsolutePath().toString());
+        assertEquals(3L, db.queryForObject("SELECT count(*) FROM store_credential_state WHERE verified_email IS NOT NULL", Long.class));
+        denyCrossScopeCredentials(port, account.getId(), profile.getId());
+        probe("negative-issue", spool.toAbsolutePath().toString(), "expired");
+        db.update("UPDATE store_credential_token SET expires_at=now() - interval '1 second' WHERE purpose='RESET'");
+        probe("negative-consume", spool.toAbsolutePath().toString(), "expired");
+        probe("negative-issue", spool.toAbsolutePath().toString(), "disabled");
+        db.update("UPDATE store_customer_identity SET active=false WHERE canonical_username='fixture-new-buyer'");
+        probe("negative-consume", spool.toAbsolutePath().toString(), "disabled");
+        assertEquals(0L, db.queryForObject("SELECT count(*) FROM store_credential_token WHERE octet_length(digest) <> 32", Long.class));
+        org.junit.jupiter.api.Assertions.assertTrue(CryptoUtils.verifyHash("fixture password",
+                db.queryForObject("SELECT password_hash FROM account WHERE id=?", String.class, account.getId())));
+        // The first probe's manager cookie is intentionally stale after password changes.
+        // Refresh it for the later exact-trip revocation and outage checks.
+        probe("refresh-session");
+        // The fixture's native HR JWT expires after 12 seconds, before the longer Store flow finishes.
+        request.setHeader("Authorization", "Bearer " + jwt.generateToken(account.getEmail(), account.getCode()));
         var revoke=Map.of("version",1,"active",false,"accountId",account.getId(),"profileId",profile.getId(),"reason","retired");
         request.PUT(java.net.http.HttpRequest.BodyPublishers.ofString(new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(revoke)));
         assertEquals(200,client.send(request.build(),java.net.http.HttpResponse.BodyHandlers.discarding()).statusCode());
@@ -140,10 +219,32 @@ class RealStoreManagerIT {
         assertEquals(0,store.queryForObject("select count(*) from customer_debt",Integer.class));
         probe("revoked");
         probe("manager-offline-driver");
-        assertEquals(2,db.queryForObject("select count(*) from store_manager_grant_event",Integer.class));
+        assertEquals(3,db.queryForObject("select count(*) from store_manager_grant_event",Integer.class));
     }
 
-    private void probe(String state) throws Exception {
-        assertEquals(0,new ProcessBuilder("python3","src/test/fixtures/real_manager.py",state).inheritIO().start().waitFor());
+    private static void denyCrossScopeCredentials(int port, long account, long profile) throws Exception {
+        var http = java.net.http.HttpClient.newHttpClient();
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var scoped = new java.util.HashMap<>(Map.of("action", "status", "company", "test-company",
+                "installation", "test-store", "subject", Long.toString(account), "profile", Long.toString(profile)));
+        var uri = java.net.URI.create("http://127.0.0.1:" + port + "/internal/v1/store-managers/credentials");
+        var wrongBearer = java.net.http.HttpRequest.newBuilder(uri).header("Content-Type", "application/json")
+                .header("Authorization", "Bearer fixture-driver-exclusive-private-token")
+                .POST(java.net.http.HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(scoped))).build();
+        assertEquals(401, http.send(wrongBearer, java.net.http.HttpResponse.BodyHandlers.discarding()).statusCode());
+        scoped.put("company", "different-company");
+        var wrongCompany = java.net.http.HttpRequest.newBuilder(uri).header("Content-Type", "application/json")
+                .header("Authorization", "Bearer " + TOKEN)
+                .POST(java.net.http.HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(scoped))).build();
+        assertEquals(403, http.send(wrongCompany, java.net.http.HttpResponse.BodyHandlers.discarding()).statusCode());
+    }
+
+    private void probe(String... args) throws Exception {
+        var command = new java.util.ArrayList<>(java.util.List.of("python3", "src/test/fixtures/real_manager.py"));
+        command.addAll(java.util.List.of(args));
+        var process = new ProcessBuilder(command).redirectErrorStream(true).start();
+        var output = new String(process.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        System.out.print(output);
+        assertEquals(0, process.waitFor(), "Disposable Store probe: " + args[0]);
     }
 }

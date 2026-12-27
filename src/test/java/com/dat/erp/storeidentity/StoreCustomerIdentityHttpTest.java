@@ -52,6 +52,23 @@ class StoreCustomerIdentityHttpTest {
         String ddl = sql.substring(sql.indexOf("CREATE TABLE"), sql.indexOf("COMMIT;"))
                 .replace("TIMESTAMPTZ", "TIMESTAMP WITH TIME ZONE");
         jdbc.execute(ddl);
+        jdbc.execute("ALTER TABLE store_customer_identity ADD COLUMN canonical_username varchar(254) NOT NULL UNIQUE");
+        jdbc.execute("ALTER TABLE store_customer_identity ALTER COLUMN canonical_email DROP NOT NULL");
+    }
+
+    @Test
+    void usernameAccountWorksWithoutEmailAndRevocationInvalidatesBinding() {
+        UUID id = UUID.randomUUID();
+        var credentials = Map.of("bindingId", id.toString(), "username", "fixture-account", "password", "short-ok");
+        assertEquals(HttpStatus.OK, post("/register", credentials, SERVICE_TOKEN).getStatusCode());
+        assertEquals(HttpStatus.OK, post("/authenticate", credentials, SERVICE_TOKEN).getStatusCode());
+        var binding = Map.of("bindingId", id.toString(), "username", "fixture-account");
+        assertEquals(HttpStatus.OK, post("/validate", binding, SERVICE_TOKEN).getStatusCode());
+        assertEquals(HttpStatus.CONFLICT, post("/register", Map.of("bindingId", UUID.randomUUID().toString(),
+                "username", "fixture-account", "password", "short-ok"), SERVICE_TOKEN).getStatusCode());
+        jdbc.update("UPDATE store_customer_identity SET active = false WHERE binding_id = ?", id);
+        assertEquals(HttpStatus.UNAUTHORIZED, post("/validate", binding, SERVICE_TOKEN).getStatusCode());
+        assertEquals(HttpStatus.UNAUTHORIZED, post("/authenticate", credentials, SERVICE_TOKEN).getStatusCode());
     }
 
     @Test
