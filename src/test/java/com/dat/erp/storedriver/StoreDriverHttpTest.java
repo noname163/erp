@@ -225,7 +225,14 @@ class StoreDriverHttpTest {
         assertEquals(COMPANY,json.readTree(found.getBody()).path("company").asText());
         assertThat(found.getBody()).contains(Long.toString(profileId),"Tai Xe Nguyen").doesNotContain(mail,"subject","password");
         assertEquals(HttpStatus.UNAUTHORIZED,post("/search",search,CUSTOMER_TOKEN).getStatusCode());
-        assertEquals(HttpStatus.BAD_REQUEST,post("/search",Map.of("term","T","after",0),DRIVER_TOKEN).getStatusCode());
+        var initial=post("/search",Map.of("term","","after",0),DRIVER_TOKEN);
+        assertEquals(HttpStatus.OK,initial.getStatusCode());
+        assertThat(initial.getBody()).contains("Tai Xe Nguyen").doesNotContain(mail,"subject","password");
+        assertEquals(HttpStatus.OK,post("/search",Map.of("term","T","after",0),DRIVER_TOKEN).getStatusCode());
+        assertEquals(HttpStatus.BAD_REQUEST,post("/search",Map.of("term","\t","after",0),DRIVER_TOKEN).getStatusCode());
+        var afterProfile=post("/search",Map.of("term","","after",profileId),DRIVER_TOKEN);
+        for(var row:json.readTree(afterProfile.getBody()).path("drivers"))
+            assertThat(row.path("profileId").asLong()).isGreaterThan(profileId);
         profile.setIsActive(false); profiles.saveAndFlush(profile);
         var hidden=json.readTree(post("/search",search,DRIVER_TOKEN).getBody()).path("drivers");
         for(var row:hidden) assertThat(row.path("profileId").asText()).isNotEqualTo(Long.toString(profileId));

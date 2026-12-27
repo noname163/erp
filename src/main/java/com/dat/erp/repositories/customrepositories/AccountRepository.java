@@ -51,12 +51,12 @@ public interface AccountRepository extends JpaRepository<Account, Long> {
                                        @Param("profileId") Long profileId);
 
     @Query("""
-        select p.id from Account a join a.userProfile p join p.department d
+        select distinct p.id from Account a join a.userProfile p join p.department d
         where a.companyCode=:company and p.companyCode=:company and d.companyCode=:company and d.code=:department
           and d.status=com.dat.erp.constants.CommonStatus.ACTIVATE and d.isDeleted=false
           and a.isDeleted=false and a.isActive=true and a.storeDriverEnabled=true
           and p.isActive=true and p.isDeleted=false and p.id>:after
-          and (locate(:term,lower(concat(coalesce(p.lastName,''),' ',coalesce(p.firstName,''))))>0
+          and (:term='' or locate(:term,lower(concat(coalesce(p.lastName,''),' ',coalesce(p.firstName,''))))>0
             or locate(:term,lower(coalesce(p.employeeNumber,'')))>0)
         order by p.id
         """)
