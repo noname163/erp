@@ -129,10 +129,11 @@ public class StoreDriverController {
     @PostMapping("/search")
     ResponseEntity<?> search(@RequestBody JsonNode body) {
         if(!allowedFields(body,Set.of("term","after"))) return invalid();
-        String term=stripped(body,"term",64);
-        if(term==null || term.length()<2 || !body.path("after").isIntegralNumber() ||
+        String term=text(body,"term");
+        if(term==null || term.length()>64 || !StandardCharsets.UTF_8.newEncoder().canEncode(term)
+                || term.codePoints().anyMatch(Character::isISOControl) || !body.path("after").isIntegralNumber() ||
                 !body.path("after").canConvertToLong() || body.get("after").asLong()<0) return invalid();
-        return StoreDriverAuditScope.call(()->ResponseEntity.ok(service.search(term,body.get("after").asLong())));
+        return StoreDriverAuditScope.call(()->ResponseEntity.ok(service.search(term.strip(),body.get("after").asLong())));
     }
 
     @PostMapping("/list")
